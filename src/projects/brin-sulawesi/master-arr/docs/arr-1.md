@@ -6,7 +6,7 @@
 | Jalur data aktif | **MQTT** |
 | Base URL API | `https://monitoring.pantaudas.cloud/api` |
 | Broker MQTT | `wss://monitoring.pantaudas.cloud/mqtt` (MQTT over WebSocket) |
-| Dokumen dibuat | 2026-11-23 |
+| Dokumen dibuat | 2026-11-28 |
 
 > **Dokumen ini memuat password MQTT stasiun** — simpan dan bagikan dengan hati-hati. Untuk mencabutnya, generate ulang jalur data stasiun ini di dashboard (kredensial lama langsung tidak berlaku).
 
@@ -29,7 +29,15 @@ Urutan ini mengikuti sensor **aktif** yang terdaftar di stasiun ini saat dibuat/
 
 | Kolom CSV | Key | Label |
 |---|---|---|
-| 1 | `curah_hujan` | Curah Hujan |
+| 1 | `latitude` | Latitude GPS |
+| 2 | `longitude` | Longitude GPS |
+| 3 | `curah_hujan` | Curah Hujan |
+| 4 | `v_accu` | Tegangan Baterai |
+| 5 | `v_panel` | Tegangan Solar Panel |
+| 6 | `rssi` | RSSI |
+| 7 | `free_heap` | free heap |
+| 8 | `min_free_heap` | min free heap |
+| 9 | `largest_block_heap` | largest block heap |
 
 ## 3. Format payload data
 
@@ -40,7 +48,7 @@ Dipakai sama persis oleh REST, MQTT `/data` dan MQTT `/stream`. Format dideteksi
 Satu baris teks, nilai dipisah koma (`,`), urutan sesuai tabel kolom di atas. Pemisah titik koma (`;`) juga diterima. **Desimal memakai titik** (`-7.836775`); desimal berkoma (`6,8`) hanya diterima pada format titik koma (`6,8;7,1`).
 
 ```
-24.6
+24.6,81.2,6.8,3,1013.2,0.4,24.6,81.2,6.8
 ```
 
 ### JSON satu-sensor (kompatibilitas lama)
@@ -48,7 +56,7 @@ Satu baris teks, nilai dipisah koma (`,`), urutan sesuai tabel kolom di atas. Pe
 Pesan yang diawali `{` dibaca sebagai satu pembacaan satu sensor:
 
 ```json
-{ "sensorKey": "curah_hujan", "value": 27.4 }
+{ "sensorKey": "latitude", "value": 27.4 }
 ```
 
 ### Aturan
@@ -87,7 +95,7 @@ Kredensial divalidasi langsung oleh broker. Perangkat hanya boleh memakai topic 
 | `devices/BRIN-Sulawesi-ARR/cmd/ack` | publish (device→server) | WAJIB dibalas setelah instruksi dieksekusi (batas 2 jam) |
 | `devices/BRIN-Sulawesi-ARR/ota` | subscribe (server→device) | perintah OTA firmware — **retained** (5.4) |
 | `devices/BRIN-Sulawesi-ARR/ota/status` | publish (device→server) | progres OTA (`received`/`downloading`/`installing`) dan status akhir (wajib, batas 2 jam) |
-| `devices/BRIN-Sulawesi-ARR/ping` | subscribe (server→device) | ping dari admin/teknisi — biasanya tidak retained; teknisi dapat mengirim ping **retained** (5.5) |
+| `devices/BRIN-Sulawesi-ARR/ping` | subscribe (server→device) | ping dari admin — biasanya tidak retained; admin dapat mengirim ping **retained** (5.5) |
 | `devices/BRIN-Sulawesi-ARR/pong` | publish (device→server) | balasan ping, secepat mungkin |
 
 ### Pesan retained (`/cmd` dan `/ota`) dan perangkat yang tidur
@@ -103,11 +111,11 @@ Server mem-publish `/ota` — dan `/cmd` secara default — dengan flag **retain
 ### 5.1 Data — publish ke `/data`
 
 ```
-24.6
+24.6,81.2,6.8,3,1013.2,0.4,24.6,81.2,6.8
 ```
 
 ```json
-{ "sensorKey": "curah_hujan", "value": 27.4 }
+{ "sensorKey": "latitude", "value": 27.4 }
 ```
 
 ### 5.2 Stream data mentah — publish ke `/stream`
@@ -121,7 +129,7 @@ Untuk memantau data per detik secara langsung. Format payload **sama** dengan `/
 - QoS 0 cukup (best-effort); kehilangan satu sampel tidak berdampak.
 
 ```
-24.6
+24.6,81.2,6.8,3,1013.2,0.4,24.6,81.2,6.8
 ```
 
 ### 5.3 Instruksi (command) — subscribe `/cmd`, wajib balas `/cmd/ack`
@@ -211,7 +219,7 @@ Balas secepat mungkin ke `/pong` (payload bebas — server hanya perlu tanda ter
 { "pong": true, "ts": "2026-09-30T06:00:00.150Z" }
 ```
 
-- Teknisi dapat mengirim ping **retained** (opsi *Retain* di halaman Ping & Latensi) untuk stasiun yang sering tidur: pesan ping disimpan broker dan diterima saat stasiun **subscribe `/ping`** setelah bangun; balas ke `/pong` seperti biasa. Server menutup uji tersebut sebagai berhasil (latensi = permintaan → pong, termasuk waktu tidur) dan menghapus pesan retained; bila tak dijawab dalam **2 jam** pesan dihapus. Hanya satu ping retained per stasiun (yang baru menggantikan yang lama).
+- Admin dapat mengirim ping **retained** (opsi *Retain* di halaman Ping & Latensi) untuk stasiun yang sering tidur: pesan ping disimpan broker dan diterima saat stasiun **subscribe `/ping`** setelah bangun; balas ke `/pong` seperti biasa. Server menutup uji tersebut sebagai berhasil (latensi = permintaan → pong, termasuk waktu tidur) dan menghapus pesan retained; bila tak dijawab dalam **2 jam** pesan dihapus. Hanya satu ping retained per stasiun (yang baru menggantikan yang lama).
 - Pesan kosong (0 byte) di `/ping` adalah penghapusan retained — abaikan, jangan dibalas.
 
 ## 6. Contoh klien
@@ -230,7 +238,7 @@ const client = mqtt.connect("wss://monitoring.pantaudas.cloud/mqtt", { username:
 const done = new Set(); // dedupe commandId / jobId
 client.on('connect', () => {
   client.subscribe(['devices/BRIN-Sulawesi-ARR/cmd', 'devices/BRIN-Sulawesi-ARR/ota', 'devices/BRIN-Sulawesi-ARR/ping'], { qos: 1 }); // subscribe dulu...
-  client.publish('devices/BRIN-Sulawesi-ARR/data', '24.6', { qos: 1 });        // ...baru kirim data
+  client.publish('devices/BRIN-Sulawesi-ARR/data', '24.6,81.2,6.8,3,1013.2,0.4,24.6,81.2,6.8', { qos: 1 });        // ...baru kirim data
 });
 client.on('message', (topic, payload) => {
   if (payload.length === 0) return; // pesan kosong = retained dikosongkan
@@ -262,7 +270,7 @@ mqtt.connect("BRIN-Sulawesi-ARR", "device_brin_sulawesi_arr", "4fc2ec90f50e065c0
 mqtt.subscribe("devices/BRIN-Sulawesi-ARR/cmd", 1);   // QoS 1 -> pesan retained langsung datang (tanpa retain: hanya bila sedang online)
 mqtt.subscribe("devices/BRIN-Sulawesi-ARR/ota", 1);
 mqtt.subscribe("devices/BRIN-Sulawesi-ARR/ping", 1);
-mqtt.publish("devices/BRIN-Sulawesi-ARR/data", "24.6");
+mqtt.publish("devices/BRIN-Sulawesi-ARR/data", "24.6,81.2,6.8,3,1013.2,0.4,24.6,81.2,6.8");
 mqtt.loop();            // beri waktu 10-30 detik untuk menerima instruksi sebelum tidur
 
 // callback pesan masuk (mqtt.setCallback)

@@ -1,9 +1,6 @@
 #if !defined(APP_STATE_PARSER)
 #define APP_STATE_PARSER
 
-#include <cstring>
-#include "../consts/global_config.h"
-
 enum AppState
 {
     NORMAL = 0,
@@ -29,22 +26,10 @@ enum BatteryState
     DANGER_STATE
 };
 
-enum FeaturesEnum
-{
-    MQTT_RETAIN_ON = 0,
-    MQTT_RETAIN_OFF,
-    MQTT_ON,
-    MQTT_OFF,
-    FEATURES_UNKNOWN
-};
-
 enum CalibrationMode
 {
-    CAL_UNKNOWN = 0,
-    CAL_TURBIDITY,
-    CAL_WATER_LEVEL,
-    CAL_TEMPERATURE,
-    CAL_ALL
+    CAL_UNKNOWN = 0, // not calibrating
+    CAL_RAINFALL,    // stream raw rainfall (+ voltages) to /stream
 };
 
 #endif // APP_STATE_PARSER

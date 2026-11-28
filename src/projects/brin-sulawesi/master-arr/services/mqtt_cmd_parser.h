@@ -3,265 +3,355 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <HTTPUpdate.h>
+#include <esp_task_wdt.h>
 #include "transmitter/configs/mqtt_module.h"
 #include "../consts/global_config.h"
+#include "appstate_parser.h"
 #include <ota/http_ota.h>
 #include "db.h"
 #include "slave_client.h"
 
+// Actions a command can trigger in the kernel
+struct CommandHooks
+{
+    std::function<void(CalibrationMode)> setCalibration;
+    std::function<bool()> syncTime; // NTP -> slave UNIX_TIME
+};
+
+// What to send back. reply == nullptr: nothing to publish (empty / unidentifiable message).
+struct CommandResult
+{
+    const char *reply;
+    bool restart; // restart once the reply is delivered
+
+    CommandResult(const char *r = nullptr, bool rs = false) : reply(r), restart(rs) {}
+};
+
+/**
+ * Parses /cmd, /ota and /ping as described in docs/arr-1.md (5.3 - 5.5).
+ *
+ * /cmd and /ota are retained and re-delivered on every subscribe until the server gets the
+ * final ack, so the last commandId / jobId and its reply are kept in NVS: a repeat is not
+ * executed again, its stored reply is just resent.
+ */
 class MQTTCommandParser
 {
 private:
-public:
-    MQTTCommandParser() {}
-    ~MQTTCommandParser() {}
-
-    static const char *pingCallback(const char *msg, const size_t len)
+    static const char *buildAck(const char *commandId, bool success, const char *message)
     {
-        JsonDocument doc;
-        deserializeJson(doc, msg, len);
-        const char *pingId = doc["pingId"];
-
-        static char response[64];
-        snprintf(response, sizeof(response), "%s", pingId);
+        static char response[192];
+        JsonDocument ack;
+        ack["commandId"] = commandId;
+        ack["success"] = success;
+        ack["message"] = message;
+        serializeJson(ack, response, sizeof(response));
         return response;
     }
 
-    static bool otaCallback(const char *msg, const size_t len)
+    static const char *buildOtaReport(const char *jobId, bool success, const char *message)
     {
-        if (msg == nullptr || len == 0)
-        {
-            Serial.println("[ERROR] Empty command payload");
-            return false;
-        }
-
-        JsonDocument doc;
-        const DeserializationError parseError = deserializeJson(doc, msg, len);
-        if (parseError)
-        {
-            Serial.printf("[ERROR] Invalid command payload: %s\n", parseError.c_str());
-            return false;
-        }
-        const char *url = doc["url"];
-        const char *version = doc["version"];
-        if (url == nullptr || version == nullptr)
-        {
-            Serial.println("[ERROR] OTA payload requires url and version");
-            return false;
-        }
-
-        const String currentVersion = DB::getVersion();
-        if (currentVersion == version)
-        {
-            Serial.printf("[INFO] Already on newest version: %s\n", currentVersion.c_str());
-            return false;
-        }
-
-        Serial.printf("[INFO] Update available, newest version: %s\n", version);
-        OTARequest ota(false, true);
-        bool successOTA = ota.beginInsecure(url, currentVersion.c_str(), version);
-        if (successOTA)
-        {
-            DB::saveVersion(version);
-            return true;
-        }
-        Serial.println("[INFO] Failed to update");
-        return false;
+        static char response[192];
+        JsonDocument report;
+        if (jobId != nullptr)
+            report["jobId"] = jobId;
+        report["success"] = success;
+        report["message"] = message;
+        serializeJson(report, response, sizeof(response));
+        return response;
     }
 
-    static const char *cmdCallback(const char *msg, const size_t len, std::function<void(CalibrationMode)> cb)
+    static const char *buildOtaProgress(const char *jobId, const char *state)
     {
-        if (msg == nullptr || len == 0)
-        {
-            Serial.println("[ERROR] Empty command payload");
-            return "";
-        }
-
-        JsonDocument doc;
-        const DeserializationError parseError = deserializeJson(doc, msg, len);
-        if (parseError)
-        {
-            Serial.printf("[ERROR] Invalid command payload: %s\n", parseError.c_str());
-            return "";
-        }
-
-        JsonDocument commandDoc;
-        JsonDocument *command = &doc;
-        const char *uuid = doc["commandId"];
-        const char *payload = doc["payload"];
-        if (payload != nullptr)
-        {
-            const DeserializationError commandParseError = deserializeJson(commandDoc, payload);
-            if (commandParseError)
-            {
-                Serial.printf("[ERROR] Invalid nested command payload: %s\n",
-                              commandParseError.c_str());
-                return "";
-            }
-            command = &commandDoc;
-        }
-
-        JsonDocument ackDoc;
         static char response[128];
+        JsonDocument progress;
+        if (jobId != nullptr)
+            progress["jobId"] = jobId;
+        progress["state"] = state;
+        serializeJson(progress, response, sizeof(response));
+        return response;
+    }
 
-        // Interval command has no "type": payload is {"set_interval": <ms>}
-        JsonVariant intervalField = (*command)["set_interval"];
-        if (!intervalField.isNull())
-        {
-            ackDoc["commandId"] = uuid;
-            if (!intervalField.is<uint32_t>() || intervalField.as<uint32_t>() == 0 ||
-                intervalField.as<uint32_t>() > 30UL * 60UL * 1000UL) // max 30 minutes
-            {
-                Serial.println("[ERROR] set_interval requires 1..1800000 ms");
-                ackDoc["success"] = false;
-                ackDoc["message"] = "Invalid set_interval value";
-                serializeJson(ackDoc, response);
-                return response;
-            }
+    // Keeps the replayed NVS string alive after returning its c_str()
+    static const char *replay(const String &stored)
+    {
+        static String buffer;
+        buffer = stored;
+        return buffer.c_str();
+    }
 
-            const uint32_t intervalMs = intervalField.as<uint32_t>();
-            const bool saved = DB::saveInterval(intervalMs);
-            Serial.printf("[INFO] MQTT CMD SET INTERVAL: %lu ms (%s)\n",
-                          (unsigned long)intervalMs, saved ? "saved" : "save FAILED");
+    static CommandResult execute(JsonVariantConst root, JsonVariantConst command,
+                                 const char *uuid, const CommandHooks &hooks)
+    {
+        CommandResult res;
 
-            ackDoc["success"] = saved;
-            ackDoc["message"] = saved ? "Interval updated" : "Failed to save interval";
-            serializeJson(ackDoc, response);
-            return response;
-        }
-
-        const char *type = (*command)["type"];
+        // Legacy interval command has no "type": {"set_interval": <ms>}
+        const bool legacyInterval = !command["set_interval"].isNull();
+        const char *type = command["type"];
+        if (type == nullptr && legacyInterval)
+            type = "set_interval";
         if (type == nullptr)
         {
             Serial.println("[ERROR] Command payload requires a type");
-            return "";
+            res.reply = buildAck(uuid, false, "Missing command type");
+            return res;
         }
 
-        if (strcmp(type, "reset") == 0)
+        if (strcmp(type, "set_interval") == 0)
+        {
+            // Dashboard: {"type":"set_interval","intervalSeconds":300}, legacy: {"set_interval": <ms>}
+            uint32_t intervalMs = 0;
+            bool valid = false;
+            if (command["intervalSeconds"].is<uint32_t>())
+            {
+                intervalMs = command["intervalSeconds"].as<uint32_t>() * 1000UL;
+                valid = true;
+            }
+            else if (legacyInterval && command["set_interval"].is<uint32_t>())
+            {
+                intervalMs = command["set_interval"].as<uint32_t>();
+                valid = true;
+            }
+
+            if (!valid || intervalMs < GlobalConfig::DELAY_SAMPLING || intervalMs > GlobalConfig::MAX_INTERVAL_TX)
+            {
+                static char msg[64];
+                snprintf(msg, sizeof(msg), "intervalSeconds must be %lu..%lu",
+                         (unsigned long)(GlobalConfig::DELAY_SAMPLING / 1000),
+                         (unsigned long)(GlobalConfig::MAX_INTERVAL_TX / 1000));
+                Serial.printf("[ERROR] set_interval: %s\n", msg);
+                res.reply = buildAck(uuid, false, msg);
+                return res;
+            }
+
+            const bool saved = DB::saveInterval(intervalMs);
+            Serial.printf("[INFO] MQTT CMD SET INTERVAL: %lu ms (%s)\n",
+                          (unsigned long)intervalMs, saved ? "saved" : "save FAILED");
+            res.reply = buildAck(uuid, saved, saved ? "Interval updated" : "Failed to save interval");
+            return res;
+        }
+        else if (strcmp(type, "reset") == 0)
         {
             Serial.println("[INFO] MQTT CMD RESET");
-
-            ackDoc["commandId"] = uuid;
-            ackDoc["success"] = true;
-            ackDoc["message"] = "Restarting Now";
-            serializeJson(ackDoc, response);
-
-            return response;
+            res.reply = buildAck(uuid, true, "Restarting now");
+            res.restart = true;
+            return res;
         }
         else if (strcmp(type, "restart_slave") == 0)
         {
             Serial.println("[INFO] MQTT CMD RESTART SLAVE");
             const bool ok = SlaveClient::restart(DEVICE_ID); // slave id == ARR DEVICE_ID, see sensors.h
-
-            ackDoc["commandId"] = uuid;
-            ackDoc["success"] = ok;
-            ackDoc["message"] = ok ? "Slave restarting" : "Slave did not respond";
-            serializeJson(ackDoc, response);
-
-            return response;
+            res.reply = buildAck(uuid, ok, ok ? "Slave restarting" : "Slave did not respond");
+            return res;
+        }
+        else if (strcmp(type, "sync_time") == 0)
+        {
+            Serial.println("[INFO] MQTT CMD SYNC TIME");
+            const bool ok = hooks.syncTime && hooks.syncTime();
+            res.reply = buildAck(uuid, ok, ok ? "Slave clock synced" : "Clock sync failed");
+            return res;
         }
         else if (strcmp(type, "get_status") == 0)
         {
-            Serial.print("[INFO] MQTT CMD GET STATUS");
-
-            ackDoc["commandId"] = uuid;
-            ackDoc["success"] = true;
-            ackDoc["message"] = "FINE";
-            serializeJson(ackDoc, response);
-
-            return response;
+            Serial.println("[INFO] MQTT CMD GET STATUS");
+            static char msg[96];
+            snprintf(msg, sizeof(msg), "fw=%s uptime=%lus interval=%lus reset=%d",
+                     DB::getVersion("-").c_str(), (unsigned long)(millis() / 1000),
+                     (unsigned long)(DB::getInterval() / 1000), (int)esp_reset_reason());
+            res.reply = buildAck(uuid, true, msg);
+            return res;
         }
         else if (strcmp(type, "set_profile") == 0)
         {
             Serial.println("[INFO] MQTT CMD SET PROFILE");
-
-            ackDoc["commandId"] = uuid;
-            if (!(*command)["bottom"].is<float>() || !(*command)["top"].is<float>())
+            if (!command["bottom"].is<float>() || !command["top"].is<float>())
             {
                 Serial.println("[ERROR] set_profile requires numeric 'bottom' and 'top'");
-                ackDoc["success"] = false;
-                ackDoc["message"] = "Invalid profile";
-                serializeJson(ackDoc, response);
-                return response;
+                res.reply = buildAck(uuid, false, "Invalid profile");
+                return res;
             }
 
-            const float bottom = (*command)["bottom"];
-            const float top = (*command)["top"];
-            if (bottom >= top)
+            const float bottom = command["bottom"];
+            const float top = command["top"];
+            if (bottom <= 0.0f || bottom >= top)
             {
-                Serial.println("[ERROR] set_profile requires bottom < top");
-                ackDoc["success"] = false;
-                ackDoc["message"] = "bottom must be lower than top";
-                serializeJson(ackDoc, response);
-                return response;
+                Serial.println("[ERROR] set_profile requires 0 < bottom < top");
+                res.reply = buildAck(uuid, false, "Requires 0 < bottom < top");
+                return res;
             }
 
             const bool saved = DB::saveProfile(bottom, top);
             Serial.printf("[INFO] Profile bottom=%.2f top=%.2f (%s)\n", bottom, top,
                           saved ? "saved" : "save FAILED");
-
-            ackDoc["success"] = saved;
-            ackDoc["message"] = saved ? "Profile saved" : "Failed to save profile";
-            serializeJson(ackDoc, response);
-            return response;
+            res.reply = buildAck(uuid, saved, saved ? "Profile saved" : "Failed to save profile");
+            return res;
         }
         else if (strcmp(type, "calibrate") == 0)
         {
-            Serial.println("[INFO] MQTT CMD CALIBRATE");
-            const char *sensorId = doc["sensorId"];
-            if (sensorId == nullptr)
+            // sensorKey is top level in the envelope; null = whole device
+            const char *sensorKey = root["sensorKey"].as<const char *>();
+            if (sensorKey == nullptr)
+                sensorKey = command["sensorKey"].as<const char *>();
+            if (sensorKey == nullptr || strcmp(sensorKey, "curah_hujan") == 0)
             {
-                Serial.println("[ERROR] Calibrate command requires a sensor ID");
-                return "";
+                Serial.println("[INFO] MQTT CMD CALIBRATE RAINFALL");
+                if (hooks.setCalibration)
+                    hooks.setCalibration(CAL_RAINFALL);
+                res.reply = buildAck(uuid, true, "Streaming raw data to /stream");
+                return res;
             }
-
-            if (strcmp(sensorId, "9e7ad877-9412-4b47-addb-f16d507ba262") == 0)
-            {
-                Serial.print("[INFO] MQTT CMD CALIBRATE TURBIDITY");
-
-                ackDoc["commandId"] = uuid;
-                ackDoc["success"] = true;
-                ackDoc["message"] = "START CALIBRATE TURBIDITY";
-                serializeJson(ackDoc, response);
-                cb(CAL_TURBIDITY);
-
-                return response;
-            }
-            else if (strcmp(sensorId, "tinggi_muka_air") == 0)
-            {
-                Serial.print("[INFO] MQTT CMD CALIBRATE TINGGI MUKA AIR");
-
-                ackDoc["commandId"] = uuid;
-                ackDoc["success"] = true;
-                ackDoc["message"] = "START CALIBRATE TINGGI MUKA AIR";
-                serializeJson(ackDoc, response);
-                cb(CAL_WATER_LEVEL);
-
-                return response;
-            }
-            else
-            {
-                Serial.printf("[ERROR] Unknown sensor ID: %s\n", sensorId);
-                return "";
-            }
+            Serial.printf("[ERROR] Unknown sensorKey: %s\n", sensorKey);
+            res.reply = buildAck(uuid, false, "Unknown sensorKey");
+            return res;
         }
-        else if (strcmp(type, "done-calibrate") == 0)
+        else if (strcmp(type, "done-calibrate") == 0 || strcmp(type, "done_calibrate") == 0)
         {
             Serial.println("[INFO] MQTT CMD DONE CALIBRATE");
+            if (hooks.setCalibration)
+                hooks.setCalibration(CAL_UNKNOWN);
+            res.reply = buildAck(uuid, true, "Done calibrating");
+            return res;
+        }
 
-            ackDoc["commandId"] = uuid;
-            ackDoc["success"] = true;
-            ackDoc["message"] = "Done Calibrating";
-            serializeJson(ackDoc, response);
-            cb(CAL_UNKNOWN);
+        Serial.printf("[ERROR] Unknown command type: %s\n", type);
+        res.reply = buildAck(uuid, false, "Unknown command type");
+        return res;
+    }
 
-            return response;
+public:
+    // nullptr = don't reply (empty message clears a retained ping)
+    static const char *pingCallback(const char *msg, const size_t len)
+    {
+        if (msg == nullptr || len == 0)
+            return nullptr;
+
+        JsonDocument doc;
+        deserializeJson(doc, msg, len); // reply even to an unparsable ping, the server only needs a pong
+
+        static char response[96];
+        JsonDocument pong;
+        pong["pong"] = true;
+        if (doc["pingId"].is<const char *>())
+            pong["pingId"] = doc["pingId"].as<const char *>();
+        serializeJson(pong, response, sizeof(response));
+        return response;
+    }
+
+    static CommandResult cmdCallback(const char *msg, const size_t len, const CommandHooks &hooks)
+    {
+        if (msg == nullptr || len == 0)
+            return {}; // server cleared the retained slot, not a command
+
+        JsonDocument doc;
+        const DeserializationError parseError = deserializeJson(doc, msg, len);
+        if (parseError)
+        {
+            Serial.printf("[ERROR] Invalid command payload, ignored: %s\n", parseError.c_str());
+            return {};
+        }
+
+        const char *uuid = doc["commandId"];
+        if (uuid == nullptr)
+        {
+            Serial.println("[ERROR] Command without commandId, ignored");
+            return {};
+        }
+
+        if (DB::getLastCommandId() == uuid)
+        {
+            Serial.printf("[INFO] Command %s already executed, resending ack\n", uuid);
+            return {replay(DB::getLastCommandAck()), false};
+        }
+
+        // payload is a JSON object encoded as string (dashboard), or a plain object
+        JsonDocument commandDoc;
+        JsonVariantConst command = doc.as<JsonVariantConst>();
+        if (doc["payload"].is<const char *>())
+        {
+            const DeserializationError commandParseError = deserializeJson(commandDoc, doc["payload"].as<const char *>());
+            if (commandParseError)
+            {
+                Serial.printf("[ERROR] Invalid nested command payload: %s\n", commandParseError.c_str());
+                CommandResult res{buildAck(uuid, false, "Invalid payload JSON"), false};
+                DB::saveLastCommand(uuid, res.reply);
+                return res;
+            }
+            command = commandDoc.as<JsonVariantConst>();
+        }
+        else if (doc["payload"].is<JsonObjectConst>())
+            command = doc["payload"];
+
+        CommandResult res = execute(doc.as<JsonVariantConst>(), command, uuid, hooks);
+        if (!DB::saveLastCommand(uuid, res.reply))
+            Serial.println("[ERROR] Failed to store last command, it may run again");
+        return res;
+    }
+
+    /**
+     * @param progress publishes a non-final state (received/downloading) right away
+     * @return final report for /ota/status, restart = new firmware installed
+     */
+    static CommandResult otaCallback(const char *msg, const size_t len,
+                                     const std::function<void(const char *)> &progress)
+    {
+        if (msg == nullptr || len == 0)
+            return {}; // server cleared the retained slot, not a job
+
+        JsonDocument doc;
+        const DeserializationError parseError = deserializeJson(doc, msg, len);
+        if (parseError)
+        {
+            Serial.printf("[ERROR] Invalid OTA payload: %s\n", parseError.c_str());
+            return {buildOtaReport(nullptr, false, "Invalid OTA payload"), false};
+        }
+
+        const char *jobId = doc["jobId"];
+        if (jobId != nullptr && DB::getLastOtaJob() == jobId)
+        {
+            Serial.printf("[INFO] OTA job %s already finished, resending report\n", jobId);
+            return {replay(DB::getLastOtaReport()), false};
+        }
+
+        CommandResult res;
+        const char *url = doc["url"];
+        const char *version = doc["version"];
+        const String currentVersion = DB::getVersion();
+        if (url == nullptr || version == nullptr)
+        {
+            Serial.println("[ERROR] OTA payload requires url and version");
+            res.reply = buildOtaReport(jobId, false, "OTA payload requires url and version");
+        }
+        else if (currentVersion == version)
+        {
+            Serial.printf("[INFO] Already on version: %s\n", version);
+            res.reply = buildOtaReport(jobId, true, "Already on this version");
         }
         else
         {
-            Serial.printf("[ERROR] Unknown command type: %s\n", type);
-            return "";
+            progress(buildOtaProgress(jobId, "received"));
+            Serial.printf("[INFO] OTA %s -> %s\n", currentVersion.c_str(), version);
+
+            httpUpdate.onProgress([](int, int)
+                                  { esp_task_wdt_reset(); }); // download can take longer than the WDT
+            OTARequest ota(false, true);
+            if (ota.beginInsecure(url, currentVersion.c_str(), version))
+            {
+                DB::saveVersion(version);
+                res.reply = buildOtaReport(jobId, true, "Firmware installed, restarting");
+                res.restart = true;
+            }
+            else
+            {
+                static char msgBuf[96];
+                snprintf(msgBuf, sizeof(msgBuf), "OTA failed: %s", httpUpdate.getLastErrorString().c_str());
+                Serial.printf("[ERROR] %s\n", msgBuf);
+                res.reply = buildOtaReport(jobId, false, msgBuf);
+            }
         }
+
+        if (jobId != nullptr)
+            DB::saveLastOtaJob(jobId, res.reply);
+        return res;
     }
 };
 

@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <Preferences.h>
+#include <esp_task_wdt.h>
 
 #include "consts/global_config.h"
 #include "consts/sensors.h"
@@ -10,12 +11,14 @@
 
 void setup()
 {
-    esp_sleep_enable_timer_wakeup(GlobalConfig::DELAY_SAMPLING * 1000ULL); // Configure sleep for 10s
+    // Restart if the main loop hangs for WDT_TIMEOUT_S (feeds are in the kernel and long waits)
+    esp_task_wdt_init(GlobalConfig::WDT_TIMEOUT_S, true);
+    esp_task_wdt_add(NULL);
 
-    Profile batteryProfileDefault(
-        GlobalConfig::BATTERY_DANGER, GlobalConfig::BATTERY_WARNING);
+    esp_sleep_enable_timer_wakeup(GlobalConfig::DELAY_SAMPLING * 1000ULL); // used only if SLEEP_MODE
 
     Serial.begin(115200);
+    Serial.printf("[INFO] Boot, reset reason %d\n", (int)esp_reset_reason());
     GlobalConfig::mbSerial.begin(9600, SERIAL_8N1, 20, 21);
     static Modbustatics *arrSensor = nullptr;
     static INA226SensorInterface *inaAccuSensor = nullptr;
@@ -37,7 +40,7 @@ void setup()
     static MQTTWebsocketSecure mqtt(GlobalConfig::BROKER_MQTT, GlobalConfig::PORT_MQTT);
     static NetworkingContext networkCtx(inet, mqtt);
 
-    FSMKernel kernel = FSMKernel(&sensorCtx, &networkCtx);
+    static FSMKernel kernel(&sensorCtx, &networkCtx);
     while (1)
         kernel.loop();
 }

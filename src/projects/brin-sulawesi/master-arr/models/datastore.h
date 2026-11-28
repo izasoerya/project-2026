@@ -3,68 +3,54 @@
 
 #pragma once
 
-#include <ArduinoJson.h>
+#include <Arduino.h>
+#include "../consts/global_config.h"
 
 struct SensorObject
 {
-    float tipping;
-    float voltAccu;
-    float voltPanel;
+    float rainfall;  // mm since local 00:00 (slave TIP_DAY * MM_PER_TIP), SENSOR_ERROR-ish negative on failure
+    float voltAccu;  // V, GlobalConfig::SENSOR_ERROR on failure
+    float voltPanel; // V, GlobalConfig::SENSOR_ERROR on failure
 
-    const char *toString()
+    const char *toString() const
     {
-        static char buffer[64];
+        static char buffer[80];
         snprintf(buffer, sizeof(buffer),
-                 "Tip: %.1f | VAccu: %.1f | VPanel: %.1f\n",
-                 tipping, voltAccu, voltPanel);
-        return buffer;
-    }
-
-    const char *toJson()
-    {
-        static JsonDocument doc;
-        doc["tipping"] = tipping;
-        doc["v_accu"] = voltAccu;
-        doc["v_solar_panel"] = voltPanel;
-        static char buffer[64];
-        serializeJson(doc, buffer);
-        return buffer;
-    }
-
-    const char *toCSV()
-    {
-        static char buffer[128];
-        snprintf(buffer, sizeof(buffer),
-                 "%.6f,%.6f,%d,%.1f,%.1f,%d",
-                 GlobalConfig::latitude, GlobalConfig::longitude,
-                 tipping, voltAccu, voltPanel, 1);
+                 "Rain: %.2f mm | VAccu: %.2f | VPanel: %.2f",
+                 rainfall, voltAccu, voltPanel);
         return buffer;
     }
 };
 
+/**
+ * Payload for /data and /stream.
+ *
+ * CSV column order MUST match the active sensor order on the dashboard
+ * (docs/arr-1.md, section 2):
+ *   1 latitude
+ *   2 longitude
+ *   3 curah_hujan        rain mm/day
+ *   4 v_accu             accu voltage
+ *   5 v_panel            solar panel (input) voltage
+ *   6 rssi
+ *   7 free_heap
+ *   8 min_free_heap
+ *   9 largest_block_heap
+ */
 struct SensorLogAggregate
 {
     SensorObject sensor;
 
     SensorLogAggregate(SensorObject s) : sensor(s) {}
 
-    const char *toString()
-    {
-        static char buffer[64];
-        snprintf(buffer, sizeof(buffer),
-                 "Tip: %.1f | VAccu: %.1f | VPanel: %.1f | F_HEAP: %lu, | MIN_F_HEAP: %lu | LARGEST_BLOCK: %lu\n",
-                 sensor.tipping, sensor.voltAccu, sensor.voltPanel,
-                 ESP.getFreeHeap(), ESP.getMinFreeHeap(), ESP.getMaxAllocHeap());
-        return buffer;
-    }
-
     const char *toString(int8_t rssi)
     {
-        static char buffer[128];
+        static char buffer[160];
         snprintf(buffer, sizeof(buffer),
-                 "Tip: %.1f | VAccu: %.1f | VPanel: %.1f | RSSI: %d | F_HEAP: %lu, | MIN_F_HEAP: %lu | LARGEST_BLOCK: %lu\n",
-                 sensor.tipping, sensor.voltAccu, sensor.voltPanel,
-                 rssi, ESP.getFreeHeap(), ESP.getMinFreeHeap(), ESP.getMaxAllocHeap());
+                 "%s | RSSI: %d | F_HEAP: %lu | MIN_F_HEAP: %lu | LARGEST_BLOCK: %lu",
+                 sensor.toString(), rssi,
+                 (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
+                 (unsigned long)ESP.getMaxAllocHeap());
         return buffer;
     }
 
@@ -72,10 +58,11 @@ struct SensorLogAggregate
     {
         static char buffer[128];
         snprintf(buffer, sizeof(buffer),
-                 "%.6f,%.6f,%.1f,%.1f,%.1f,%d,%d,%lu,%lu,%lu",
+                 "%.7f,%.7f,%.2f,%.2f,%.2f,%d,%lu,%lu,%lu",
                  GlobalConfig::latitude, GlobalConfig::longitude,
-                 sensor.tipping, sensor.voltAccu, sensor.voltPanel, 1,
-                 rssi, ESP.getFreeHeap(), ESP.getMinFreeHeap(), ESP.getMaxAllocHeap());
+                 sensor.rainfall, sensor.voltAccu, sensor.voltPanel, rssi,
+                 (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
+                 (unsigned long)ESP.getMaxAllocHeap());
         return buffer;
     }
 };

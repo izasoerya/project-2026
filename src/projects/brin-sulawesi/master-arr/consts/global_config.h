@@ -97,11 +97,19 @@ namespace GlobalConfig
     constexpr HardwareSerial &mbSerial = Serial1;
     constexpr uint8_t DEVICE_COUNT = 4;
 
-    // Clock: synced from NTP while WiFi is up, then written to the slave's UNIX_TIME registers
     constexpr const char *NTP_SERVER_1 = "pool.ntp.org";
     constexpr const char *NTP_SERVER_2 = "time.google.com";
     constexpr uint32_t NTP_TIMEOUT = 5000;            // in ms
     constexpr uint32_t MIN_VALID_UNIX = 1704067200UL; // 2024-01-01 00:00 UTC, older = clock not set
+
+    constexpr float MM_PER_TIP = 0.2f;
+
+    constexpr uint32_t WDT_TIMEOUT_S = 60;                         // task watchdog, in s
+    constexpr uint32_t MAX_INTERVAL_TX = 30UL * 60UL * 1000UL;     // max publish interval (30 min), in ms
+    constexpr uint32_t CALIBRATION_TIMEOUT = 15UL * 60UL * 1000UL; // leave calibration mode after 15 min, in ms
+    constexpr uint8_t QOS_DATA = 1;                                // see docs/arr-1.md
+    constexpr uint8_t QOS_SUBSCRIBE = 1;                           // QoS 1 so retained /cmd /ota /ping are delivered
+    constexpr float SENSOR_ERROR = -0xE2;                          // value sent when a sensor can't be read
 
     constexpr uint32_t DELAY_SAMPLING = ARR_DELAY_SAMPLING;
     constexpr uint32_t DELAY_TX = ARR_DELAY_TX;
