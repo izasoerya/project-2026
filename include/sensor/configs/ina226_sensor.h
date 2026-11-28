@@ -71,7 +71,6 @@ public:
 
     float readBusVoltage() override
     {
-        return 20;
         return _ina226.getBusVoltage();
     }
 
