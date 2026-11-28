@@ -68,6 +68,11 @@ public:
         return _mqttClient.subscribe(topic, cb);
     }
 
+    bool subscribe(const char *topic, uint8_t qos, std::function<void(const char *payload, const size_t size)> cb)
+    {
+        return _mqttClient.subscribe(topic, qos, cb);
+    }
+
     bool unsubscribe(const char *topic)
     {
         return _mqttClient.unsubscribe(topic);
