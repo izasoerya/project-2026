@@ -40,11 +40,10 @@ enum FeaturesEnum
 
 enum CalibrationMode
 {
-    CAL_UNKNOWN = 0,
-    CAL_TURBIDITY,
-    CAL_WATER_LEVEL,
-    CAL_TEMPERATURE,
-    CAL_ALL
+    CAL_UNKNOWN = 0, // not calibrating
+    CAL_TURBIDITY,   // stream raw data to /stream (sensorKey "turbidity")
+    CAL_WATER_LEVEL, // stream raw data to /stream (sensorKey "tinggi_muka_air")
+    CAL_ALL          // stream raw data to /stream (sensorKey null)
 };
 
 #endif // APP_STATE_PARSER

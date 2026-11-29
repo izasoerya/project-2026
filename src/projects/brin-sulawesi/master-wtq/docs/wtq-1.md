@@ -6,7 +6,7 @@
 | Jalur data aktif | **MQTT** |
 | Base URL API | `https://monitoring.pantaudas.cloud/api` |
 | Broker MQTT | `wss://monitoring.pantaudas.cloud/mqtt` (MQTT over WebSocket) |
-| Dokumen dibuat | 2026-11-26 |
+| Dokumen dibuat | 2026-11-28 |
 
 > **Dokumen ini memuat password MQTT stasiun** — simpan dan bagikan dengan hati-hati. Untuk mencabutnya, generate ulang jalur data stasiun ini di dashboard (kredensial lama langsung tidak berlaku).
 
@@ -29,15 +29,17 @@ Urutan ini mengikuti sensor **aktif** yang terdaftar di stasiun ini saat dibuat/
 
 | Kolom CSV | Key | Label |
 |---|---|---|
-| 1 | `turbidity` | Turbidity |
-| 2 | `tinggi_muka_air` | Tinggi Muka Air |
-| 3 | `v_accu` | Tegangan Baterai |
-| 4 | `v_panel` | Tegangan Solar Panel |
-| 5 | `profile` | Profile |
-| 6 | `rssi` | RSSI |
-| 7 | `free_heap` | free heap |
-| 8 | `min_free_heap` | min free heap |
-| 9 | `largest_block_heap` | largest block heap |
+| 1 | `latitude` | Latitude GPS |
+| 2 | `longitude` | Longitude GPS |
+| 3 | `turbidity` | Turbidity |
+| 4 | `tinggi_muka_air` | Tinggi Muka Air |
+| 5 | `v_accu` | Tegangan Baterai |
+| 6 | `v_panel` | Tegangan Solar Panel |
+| 7 | `profile` | Profile |
+| 8 | `rssi` | RSSI |
+| 9 | `free_heap` | free heap |
+| 10 | `min_free_heap` | min free heap |
+| 11 | `largest_block_heap` | largest block heap |
 
 ## 3. Format payload data
 
@@ -48,7 +50,7 @@ Dipakai sama persis oleh REST, MQTT `/data` dan MQTT `/stream`. Format dideteksi
 Satu baris teks, nilai dipisah koma (`,`), urutan sesuai tabel kolom di atas. Pemisah titik koma (`;`) juga diterima. **Desimal memakai titik** (`-7.836775`); desimal berkoma (`6,8`) hanya diterima pada format titik koma (`6,8;7,1`).
 
 ```
-24.6,81.2,6.8,3,1013.2,0.4,24.6,81.2,6.8
+24.6,81.2,6.8,3,1013.2,0.4,24.6,81.2,6.8,3,1013.2
 ```
 
 ### JSON satu-sensor (kompatibilitas lama)
@@ -56,7 +58,7 @@ Satu baris teks, nilai dipisah koma (`,`), urutan sesuai tabel kolom di atas. Pe
 Pesan yang diawali `{` dibaca sebagai satu pembacaan satu sensor:
 
 ```json
-{ "sensorKey": "turbidity", "value": 27.4 }
+{ "sensorKey": "latitude", "value": 27.4 }
 ```
 
 ### Aturan
@@ -95,7 +97,7 @@ Kredensial divalidasi langsung oleh broker. Perangkat hanya boleh memakai topic 
 | `devices/WaterQ-1/cmd/ack` | publish (device→server) | WAJIB dibalas setelah instruksi dieksekusi (batas 2 jam) |
 | `devices/WaterQ-1/ota` | subscribe (server→device) | perintah OTA firmware — **retained** (5.4) |
 | `devices/WaterQ-1/ota/status` | publish (device→server) | progres OTA (`received`/`downloading`/`installing`) dan status akhir (wajib, batas 2 jam) |
-| `devices/WaterQ-1/ping` | subscribe (server→device) | ping dari admin/teknisi — biasanya tidak retained; teknisi dapat mengirim ping **retained** (5.5) |
+| `devices/WaterQ-1/ping` | subscribe (server→device) | ping dari admin — biasanya tidak retained; admin dapat mengirim ping **retained** (5.5) |
 | `devices/WaterQ-1/pong` | publish (device→server) | balasan ping, secepat mungkin |
 
 ### Pesan retained (`/cmd` dan `/ota`) dan perangkat yang tidur
@@ -111,11 +113,11 @@ Server mem-publish `/ota` — dan `/cmd` secara default — dengan flag **retain
 ### 5.1 Data — publish ke `/data`
 
 ```
-24.6,81.2,6.8,3,1013.2,0.4,24.6,81.2,6.8
+24.6,81.2,6.8,3,1013.2,0.4,24.6,81.2,6.8,3,1013.2
 ```
 
 ```json
-{ "sensorKey": "turbidity", "value": 27.4 }
+{ "sensorKey": "latitude", "value": 27.4 }
 ```
 
 ### 5.2 Stream data mentah — publish ke `/stream`
@@ -129,7 +131,7 @@ Untuk memantau data per detik secara langsung. Format payload **sama** dengan `/
 - QoS 0 cukup (best-effort); kehilangan satu sampel tidak berdampak.
 
 ```
-24.6,81.2,6.8,3,1013.2,0.4,24.6,81.2,6.8
+24.6,81.2,6.8,3,1013.2,0.4,24.6,81.2,6.8,3,1013.2
 ```
 
 ### 5.3 Instruksi (command) — subscribe `/cmd`, wajib balas `/cmd/ack`
@@ -219,7 +221,7 @@ Balas secepat mungkin ke `/pong` (payload bebas — server hanya perlu tanda ter
 { "pong": true, "ts": "2026-09-30T06:00:00.150Z" }
 ```
 
-- Teknisi dapat mengirim ping **retained** (opsi *Retain* di halaman Ping & Latensi) untuk stasiun yang sering tidur: pesan ping disimpan broker dan diterima saat stasiun **subscribe `/ping`** setelah bangun; balas ke `/pong` seperti biasa. Server menutup uji tersebut sebagai berhasil (latensi = permintaan → pong, termasuk waktu tidur) dan menghapus pesan retained; bila tak dijawab dalam **2 jam** pesan dihapus. Hanya satu ping retained per stasiun (yang baru menggantikan yang lama).
+- Admin dapat mengirim ping **retained** (opsi *Retain* di halaman Ping & Latensi) untuk stasiun yang sering tidur: pesan ping disimpan broker dan diterima saat stasiun **subscribe `/ping`** setelah bangun; balas ke `/pong` seperti biasa. Server menutup uji tersebut sebagai berhasil (latensi = permintaan → pong, termasuk waktu tidur) dan menghapus pesan retained; bila tak dijawab dalam **2 jam** pesan dihapus. Hanya satu ping retained per stasiun (yang baru menggantikan yang lama).
 - Pesan kosong (0 byte) di `/ping` adalah penghapusan retained — abaikan, jangan dibalas.
 
 ## 6. Contoh klien
@@ -238,7 +240,7 @@ const client = mqtt.connect("wss://monitoring.pantaudas.cloud/mqtt", { username:
 const done = new Set(); // dedupe commandId / jobId
 client.on('connect', () => {
   client.subscribe(['devices/WaterQ-1/cmd', 'devices/WaterQ-1/ota', 'devices/WaterQ-1/ping'], { qos: 1 }); // subscribe dulu...
-  client.publish('devices/WaterQ-1/data', '24.6,81.2,6.8,3,1013.2,0.4,24.6,81.2,6.8', { qos: 1 });        // ...baru kirim data
+  client.publish('devices/WaterQ-1/data', '24.6,81.2,6.8,3,1013.2,0.4,24.6,81.2,6.8,3,1013.2', { qos: 1 });        // ...baru kirim data
 });
 client.on('message', (topic, payload) => {
   if (payload.length === 0) return; // pesan kosong = retained dikosongkan
@@ -270,7 +272,7 @@ mqtt.connect("WaterQ-1", "device_waterq_1", "e30c236ad46551588fc2f14a813b1bec1c3
 mqtt.subscribe("devices/WaterQ-1/cmd", 1);   // QoS 1 -> pesan retained langsung datang (tanpa retain: hanya bila sedang online)
 mqtt.subscribe("devices/WaterQ-1/ota", 1);
 mqtt.subscribe("devices/WaterQ-1/ping", 1);
-mqtt.publish("devices/WaterQ-1/data", "24.6,81.2,6.8,3,1013.2,0.4,24.6,81.2,6.8");
+mqtt.publish("devices/WaterQ-1/data", "24.6,81.2,6.8,3,1013.2,0.4,24.6,81.2,6.8,3,1013.2");
 mqtt.loop();            // beri waktu 10-30 detik untuk menerima instruksi sebelum tidur
 
 // callback pesan masuk (mqtt.setCallback)

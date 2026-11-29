@@ -1,178 +1,234 @@
 #if !defined(DEEP_SLEEP_KERNEL_H)
 #define DEEP_SLEEP_KERNEL_H
 
+#include <esp_task_wdt.h>
 #include "application.h"
 #include "db.h"
 #include "../models/task_context.h"
 
+/**
+ * One loop() = one sample every DELAY_SAMPLING.
+ * Every _samplesPerPublish samples: WiFi + MQTT up, listen /cmd /ota /ping, publish /data.
+ * WiFi stays off between publishes.
+ */
 class FSMKernel
 {
 private:
     static const bool SLEEP_MODE = false;                                // Set true for sleep
     static const uint32_t DELAY_SAMPLING = GlobalConfig::DELAY_SAMPLING; // in ms
-    static const uint32_t MAX_INTERVAL_PUBLISH = 30UL * 60UL * 1000UL;   // 30 minutes, in ms
     static const uint32_t TIMEOUT_PUBLISH = 15000;                       // in ms
     static const uint32_t RETRY_BACKOFF_PUBLISH = 500;                   // in ms
+    static const uint32_t CAL_STREAM_PERIOD = 3000;                      // in ms
 
     // State holder variable
-    ApplicationState _appState = ApplicationState::SAMPLING_STATE;
-    BatteryState _battState = BatteryState::SAFE_STATE;
-    CalibrationMode _calState = CalibrationMode::CAL_UNKNOWN;
+    BatteryState _battState = BatteryState::UNKNOWN_BATTERY_STATE;
+    volatile CalibrationMode _calState = CalibrationMode::CAL_UNKNOWN;
 
     // Task context
     SensorContext *_sensorCtx;
     NetworkingContext *_netCtx;
+    CommandHooks _hooks;
 
-    // Publish interval & sample accumulation
-    uint32_t _intervalPublish = GlobalConfig::DELAY_TX; // in ms, loaded from DB
+    // Config, reloaded from DB after every publish window
+    uint32_t _intervalPublish = GlobalConfig::DELAY_TX; // in ms
     uint16_t _samplesPerPublish = 1;                    // derived from _intervalPublish
-    uint16_t _sampleCount = 0;                          // samples accumulated since last publish
-    SensorObject _sampleSum{};                          // running sum, averaged on publish
-    bool _mqttPublishTimeout = false;
+    Profile _batteryProfile;
 
-    // Reload interval from DB and derive how many samples make up one publish window
-    void loadInterval()
+    // Sample accumulation, only valid readings are averaged
+    uint16_t _sampleCount = 0;
+    float _sumTurbidity = 0, _sumAwlr = 0, _sumAccu = 0, _sumPanel = 0;
+    uint16_t _nTurbidity = 0, _nAwlr = 0, _nAccu = 0, _nPanel = 0;
+
+    void loadConfig()
     {
         uint32_t interval = DB::getInterval(GlobalConfig::DELAY_TX);
-        if (interval > MAX_INTERVAL_PUBLISH)
-            interval = MAX_INTERVAL_PUBLISH;
+        if (interval > GlobalConfig::MAX_INTERVAL_TX)
+            interval = GlobalConfig::MAX_INTERVAL_TX;
         _intervalPublish = interval;
 
         const uint32_t samples = interval / DELAY_SAMPLING;
         _samplesPerPublish = samples < 1 ? 1 : samples;
-        Serial.printf("[INFO] Publish interval: %lu ms (%u samples)\n",
-                      (unsigned long)_intervalPublish, _samplesPerPublish);
+
+        _batteryProfile = DB::getProfile(GlobalConfig::BATTERY_DANGER, GlobalConfig::BATTERY_WARNING);
+        Serial.printf("[INFO] Publish interval: %lu ms (%u samples), battery danger<%.2f warning<%.2f\n",
+                      (unsigned long)_intervalPublish, _samplesPerPublish,
+                      _batteryProfile.getBottomSet(), _batteryProfile.getTopSet());
     }
 
     void resetSamples()
     {
-        _sampleSum = SensorObject{};
         _sampleCount = 0;
+        _sumTurbidity = _sumAwlr = _sumAccu = _sumPanel = 0;
+        _nTurbidity = _nAwlr = _nAccu = _nPanel = 0;
+    }
+
+    static void add(float value, bool valid, float &sum, uint16_t &n)
+    {
+        if (!valid)
+            return;
+        sum += value;
+        n++;
+    }
+
+    static float mean(float sum, uint16_t n, float fallback)
+    {
+        return n ? sum / n : fallback;
+    }
+
+    void accumulate(const SensorObject &s)
+    {
+        _sampleCount++;
+        add(s.turbidity, s.turbidity >= 0, _sumTurbidity, _nTurbidity);
+        add(s.awlr, s.awlr >= 0, _sumAwlr, _nAwlr);
+        add(s.voltAccu, s.voltAccu > 0, _sumAccu, _nAccu);
+        add(s.voltPanel, s.voltPanel >= 0, _sumPanel, _nPanel);
+    }
+
+    // A window without any valid reading reports the error value instead of 0
+    SensorObject average() const
+    {
+        return SensorObject{
+            .turbidity = mean(_sumTurbidity, _nTurbidity, GlobalConfig::SENSOR_ERROR),
+            .awlr = mean(_sumAwlr, _nAwlr, GlobalConfig::SENSOR_ERROR),
+            .voltAccu = mean(_sumAccu, _nAccu, GlobalConfig::SENSOR_ERROR),
+            .voltPanel = mean(_sumPanel, _nPanel, GlobalConfig::SENSOR_ERROR),
+        };
+    }
+
+    // A failed INA read is UNKNOWN, not DANGER: never suspend the station on a bad reading
+    void updateBatteryState(float voltage)
+    {
+        if (voltage <= 0)
+            _battState = BatteryState::UNKNOWN_BATTERY_STATE;
+        else if (voltage < _batteryProfile.getBottomSet())
+            _battState = BatteryState::DANGER_STATE;
+        else if (voltage < _batteryProfile.getTopSet())
+            _battState = BatteryState::WARNING_STATE;
+        else
+            _battState = BatteryState::SAFE_STATE;
+    }
+
+    void publishWindow()
+    {
+        Serial.println("[INFO] ON Publish State");
+        const SensorObject averagedSensor = average();
+
+        bool isPublishSuccess = false;
+        const uint32_t attemptedTimestamp = millis();
+        while (!isPublishSuccess &&
+               millis() - attemptedTimestamp < TIMEOUT_PUBLISH)
+        {
+            esp_task_wdt_reset();
+            if (!Application::connectToWiFiTask(_netCtx))
+                esp_restart(); // Assume hang connecting to WiFi
+
+            if (Application::connectToMqttTask(_netCtx, _hooks))
+            {
+                SensorLogAggregate agregateData(averagedSensor);
+                isPublishSuccess = Application::publishMqttTask(
+                    _netCtx, agregateData.toCSV(_netCtx->wifi.getRssi()));
+            }
+
+            if (!isPublishSuccess)
+                delay(RETRY_BACKOFF_PUBLISH); // Backoff before retrying
+        }
+        if (!isPublishSuccess)
+            Serial.println("[ERROR] Publish timed out, data for this window dropped");
+
+        esp_task_wdt_reset();
+        Application::flushOutbox(_netCtx); // handles a disconnected client, restarts if requested
+    }
+
+    // Stream raw data to /stream until done-calibrate or CALIBRATION_TIMEOUT
+    void runCalibration()
+    {
+        Serial.println("[INFO] ON Calibration State, streaming to /stream");
+        const uint32_t started = millis();
+        uint32_t lastStream = 0;
+        while (_calState != CAL_UNKNOWN)
+        {
+            esp_task_wdt_reset();
+            if (millis() - started > GlobalConfig::CALIBRATION_TIMEOUT)
+            {
+                Serial.println("[INFO] Calibration timed out, back to normal");
+                _calState = CAL_UNKNOWN;
+                break;
+            }
+
+            if (!_netCtx->mqtt.isConnected())
+            {
+                if (!Application::connectToWiFiTask(_netCtx))
+                    esp_restart();
+                if (!Application::connectToMqttTask(_netCtx, _hooks))
+                {
+                    delay(1000);
+                    continue;
+                }
+            }
+
+            _netCtx->mqtt.poll();
+            Application::flushOutbox(_netCtx);
+
+            // Same CSV as /data for every mode: the dashboard maps columns by position
+            if (millis() - lastStream >= CAL_STREAM_PERIOD)
+            {
+                lastStream = millis();
+                SensorLogAggregate stream(Application::samplingTask(_sensorCtx));
+                _netCtx->mqtt.publish(GlobalConfig::SENSOR_STREAM_TOPIC,
+                                      stream.toCSV(_netCtx->wifi.getRssi())); // QoS 0 is enough for /stream
+            }
+            delay(10);
+        }
+        resetSamples(); // window was interrupted, start a fresh one
     }
 
 public:
     FSMKernel(SensorContext *sensorCtx, NetworkingContext *netCtx)
         : _sensorCtx(sensorCtx), _netCtx(netCtx)
     {
-        loadInterval();
+        _hooks.setCalibration = [this](CalibrationMode mode)
+        { _calState = mode; };
+        // _hooks.syncTime left unset: no slave clock on WTQ, sync_time is acked as unsupported
+        loadConfig();
     }
     ~FSMKernel() {}
 
     void loop()
     {
-        // Battery State Driver
-        const float batteryVoltage = _sensorCtx->accuINA.readBusVoltage();
-        if (batteryVoltage < GlobalConfig::BATTERY_DANGER)
-        {
-            _battState = BatteryState::DANGER_STATE;
-            _appState = ApplicationState::SUSPEND_STATE;
-        }
-        else if (batteryVoltage < GlobalConfig::BATTERY_WARNING)
-        {
-            _battState = BatteryState::WARNING_STATE;
-            _appState = ApplicationState::SAMPLING_STATE;
-        }
-        else
-        {
-            _battState = BatteryState::SAFE_STATE;
-            _appState = ApplicationState::SAMPLING_STATE;
-        }
+        esp_task_wdt_reset();
 
-        // Main Application State Driver
-        const bool isIntervalTurn = _sampleCount >= _samplesPerPublish;
-        if (_appState != ApplicationState::SUSPEND_STATE &&
-            !isIntervalTurn)
-        {
-            Serial.println("[INFO] ON Sampling State");
-            _appState = ApplicationState::SAMPLING_STATE;
-        }
-        else if (_appState != ApplicationState::SUSPEND_STATE &&
-                 isIntervalTurn)
-        {
-            Serial.println("[INFO] ON Publish State");
-            _appState = ApplicationState::PUBLISH_STATE;
-        }
+        // Sub-kernel driver (Blocking), entered right after a publish window that got "calibrate"
+        if (_calState != CAL_UNKNOWN)
+            runCalibration();
 
-        // Sub-kernel driver (Blocking)
-        while (_calState != CAL_UNKNOWN)
+        // === Sampling ===
+        _netCtx->mqtt.close();
+        _netCtx->wifi.disableWiFi();
+
+        const SensorObject sensorData = Application::samplingTask(_sensorCtx);
+        accumulate(sensorData);
+        updateBatteryState(sensorData.voltAccu);
+
+        // === Publish ===
+        if (_sampleCount >= _samplesPerPublish)
         {
-            _netCtx->mqtt.poll();
-
-            static uint32_t prevPublish = millis();
-            if (millis() - prevPublish > 3000)
-            {
-                prevPublish = millis();
-                if (_calState == CAL_ALL)
-                {
-                    SensorObject sensor = Application::samplingTask(_sensorCtx);
-                    _netCtx->mqtt.publish(GlobalConfig::SENSOR_STREAM_TOPIC, sensor.toCSV());
-                }
-                else if (_calState == CAL_TURBIDITY)
-                {
-                    SensorObject sensor = Application::samplingTask(_sensorCtx);
-                    _netCtx->mqtt.publish(GlobalConfig::SENSOR_STREAM_TOPIC, sensor.toCSV());
-                }
-            }
-        }
-
-        // === State Task Declaration ===
-        if (_appState == ApplicationState::SAMPLING_STATE)
-        {
-            const SensorObject sensorData = Application::samplingTask(_sensorCtx);
-            _sampleSum.turbidity += sensorData.turbidity;
-            _sampleSum.awlr += sensorData.awlr;
-            _sampleSum.voltAccu += sensorData.voltAccu;
-            _sampleSum.voltPanel += sensorData.voltPanel;
-            _sampleCount++;
-
-            _netCtx->wifi.disableWiFi();
-            if (SLEEP_MODE)
-                esp_light_sleep_start();
+            if (_battState == BatteryState::DANGER_STATE)
+                Serial.printf("[ERROR] Battery %.2f V below %.2f V, publish skipped to save power\n",
+                              sensorData.voltAccu, _batteryProfile.getBottomSet());
             else
-                delay(DELAY_SAMPLING);
-        }
-        else if (_appState == ApplicationState::PUBLISH_STATE)
-        {
-            const float count = _sampleCount > 0 ? float(_sampleCount) : 1.0f;
-            const SensorObject averagedSensor = SensorObject{
-                .turbidity = _sampleSum.turbidity / count,
-                .awlr = _sampleSum.awlr / count,
-                .voltAccu = _sampleSum.voltAccu / count,
-                .voltPanel = _sampleSum.voltPanel / count,
-            };
+                publishWindow();
 
-            bool isPublishSuccess = false;
-            const uint32_t attemptedTimestamp = millis();
-            while (!isPublishSuccess &&
-                   millis() - attemptedTimestamp < TIMEOUT_PUBLISH)
-            {
-                if (!Application::connectToWiFiTask(_netCtx))
-                    esp_restart(); // Assume hang connecting to WiFi
-
-                if (Application::connectToMqttTask(
-                        _netCtx,
-                        [this](CalibrationMode cMode)
-                        {
-                            _calState = cMode;
-                        }))
-                {
-                    SensorLogAggregate agregateData(averagedSensor);
-                    isPublishSuccess = Application::publishMqttTask(
-                        _netCtx,
-                        agregateData.toCSV(_netCtx->wifi.getRssi()));
-                }
-
-                if (!isPublishSuccess)
-                    delay(RETRY_BACKOFF_PUBLISH); // Backoff before retrying
-            }
-            _mqttPublishTimeout = !isPublishSuccess;
-            if (_mqttPublishTimeout)
-                Serial.println("[ERROR] Publish timed out, data for this window dropped");
-
-            // set_interval may have arrived while connected to MQTT
-            loadInterval();
+            loadConfig();
             resetSamples();
         }
+
+        if (_calState != CAL_UNKNOWN)
+            return; // go stream while MQTT is still up
+
+        if (SLEEP_MODE)
+            esp_light_sleep_start();
+        else
+            delay(DELAY_SAMPLING);
     }
 };
 

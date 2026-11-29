@@ -8,12 +8,6 @@
 #include "transmitter/configs/mqtt_module.h"
 #include "transmitter/configs/wifi_module.h"
 
-struct FeatureState
-{
-    bool isMQTTEnabled;
-    bool isMQTTAlwaysEnabled;
-};
-
 struct SensorContext
 {
     const uint8_t PIN_SDA = 6;
@@ -32,15 +26,16 @@ struct NetworkingContext
 {
     const char *ssid = GlobalConfig::ssid;
     const char *password = GlobalConfig::password;
-    char hostname[32];
+    const char *hostname = GlobalConfig::hostname;
+
+    const char *usernameMQTT = GlobalConfig::USERNAME_MQTT;
+    const char *passwordMQTT = GlobalConfig::PASSWORD_MQTT;
+    const char *clientIdMQTT = GlobalConfig::hostname; // client id == hostname
 
     WiFiModule &wifi;
     BaseMQTT &mqtt;
 
-    NetworkingContext(WiFiModule &w, BaseMQTT &m) : wifi(w), mqtt(m)
-    {
-        snprintf(hostname, sizeof(hostname), "%s", GlobalConfig::hostname);
-    }
+    NetworkingContext(WiFiModule &w, BaseMQTT &m) : wifi(w), mqtt(m) {}
 };
 
 struct MQTTContext
@@ -53,7 +48,6 @@ struct ApplicationContext
     volatile AppState state;
     Modbustatics *mbTurbidity;
     Modbustatics *mbAwlr;
-    FeatureState feature;
     Profile *batteryProfile;
     SemaphoreHandle_t mutex;
 
@@ -62,8 +56,6 @@ struct ApplicationContext
         state = AppState::NORMAL;
         mbTurbidity = nullptr;
         mbAwlr = nullptr;
-        feature.isMQTTEnabled = true;
-        feature.isMQTTAlwaysEnabled = true;
         batteryProfile = nullptr;
         mutex = xSemaphoreCreateMutex();
     }

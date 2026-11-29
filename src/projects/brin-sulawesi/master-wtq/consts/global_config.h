@@ -191,6 +191,15 @@ namespace GlobalConfig
     constexpr uint16_t PORT_MQTT = 443;
     constexpr HardwareSerial &mbSerial = Serial1;
 
+    constexpr uint8_t TURBIDITY_SLAVE_ID = DEVICE_ID + 10; // matches turb_list ids (11..19) in sensors.h
+
+    constexpr uint32_t WDT_TIMEOUT_S = 60;                        // task watchdog, in s
+    constexpr uint32_t MAX_INTERVAL_TX = 30UL * 60UL * 1000UL;     // max publish interval (30 min), in ms
+    constexpr uint32_t CALIBRATION_TIMEOUT = 15UL * 60UL * 1000UL; // leave calibration mode after 15 min, in ms
+    constexpr uint8_t QOS_DATA = 1;                                // see docs/wtq-1.md
+    constexpr uint8_t QOS_SUBSCRIBE = 1;                           // QoS 1 so retained /cmd /ota /ping are delivered
+    constexpr float SENSOR_ERROR = -0xE2;                          // value sent when a sensor can't be read
+
     constexpr float LATITUDE = WTQ_LATITUDE;
     constexpr float LONGITUDE = WTQ_LONGITUDE;
     constexpr uint32_t DELAY_SAMPLING = WTQ_DELAY_SAMPLING;
