@@ -24,7 +24,6 @@ void setup()
 
     Serial.begin(115200);
     Serial.printf("[INFO] Boot, reset reason %d\n", (int)esp_reset_reason());
-    GlobalConfig::mbSerial.begin(9600, SERIAL_8N1, 20, 21);
 
     static Modbustatics arrSensor(
         GlobalConfig::ARR_SLAVE_ID, "arr-1", GlobalConfig::mbSerial, ARRRegister::TIP_DAY, [](float v)
@@ -36,6 +35,7 @@ void setup()
         1, "Solar panel voltage & current",
         &Wire, GlobalConfig::INA226_SOLAR_ADDRESS, INA226Measurement::BUS_VOLTAGE);
     static SensorContext sensorCtx(arrSensor, inaAccuSensor, inaSolarSensor);
+    GlobalConfig::mbSerial.begin(9600, SERIAL_8N1, sensorCtx.PIN_RX, sensorCtx.PIN_TX);
 
     static WiFiModule inet(
         GlobalConfig::ssid, GlobalConfig::password, GlobalConfig::hostname,

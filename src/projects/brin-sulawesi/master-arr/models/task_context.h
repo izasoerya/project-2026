@@ -16,6 +16,8 @@ struct FeatureState
 
 struct SensorContext
 {
+    const uint8_t PIN_RX = 20;
+    const uint8_t PIN_TX = 21;
     const uint8_t PIN_SDA = 6;
     const uint8_t PIN_SCL = 7;
 
