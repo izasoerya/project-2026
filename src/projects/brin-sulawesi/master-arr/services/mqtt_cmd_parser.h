@@ -130,7 +130,7 @@ private:
         else if (strcmp(type, "restart_slave") == 0)
         {
             Serial.println("[INFO] MQTT CMD RESTART SLAVE");
-            const bool ok = SlaveClient::restart(DEVICE_ID); // slave id == ARR DEVICE_ID, see sensors.h
+            const bool ok = SlaveClient::restart(GlobalConfig::ARR_SLAVE_ID);
             res.reply = buildAck(uuid, ok, ok ? "Slave restarting" : "Slave did not respond");
             return res;
         }

@@ -3,11 +3,16 @@
 #include <esp_task_wdt.h>
 
 #include "consts/global_config.h"
-#include "consts/sensors.h"
+#include "consts/slave_registers.h"
+#include "sensor/configs/modbus_sensor.h"
+#include "sensor/configs/ina226_sensor.h"
 #include "models/profile.h"
 #include "models/task_context.h"
 #include "services/fsm_kernel.h"
 #include "transmitter/configs/wifi_module.h"
+
+// Switch this alias to MockINA226Sensor for hardware-independent testing.
+using SelectedINA226Sensor = INA226Sensor;
 
 void setup()
 {
@@ -20,19 +25,17 @@ void setup()
     Serial.begin(115200);
     Serial.printf("[INFO] Boot, reset reason %d\n", (int)esp_reset_reason());
     GlobalConfig::mbSerial.begin(9600, SERIAL_8N1, 20, 21);
-    static Modbustatics *arrSensor = nullptr;
-    static INA226SensorInterface *inaAccuSensor = nullptr;
-    static INA226SensorInterface *inaSolarSensor = nullptr;
-    for (uint8_t i = 0; i < GlobalConfig::DEVICE_COUNT; i++)
-    {
-        if (arr_list[i].getId() == DEVICE_ID)
-            arrSensor = &arr_list[i];
-        if (ina_accu_list[i].getId() == DEVICE_ID) // INA id start from 1
-            inaAccuSensor = &ina_accu_list[i];
-        if (ina_solar_list[i].getId() == DEVICE_ID) // INA id start from 1
-            inaSolarSensor = &ina_solar_list[i];
-    }
-    static SensorContext sensorCtx(*arrSensor, *inaAccuSensor, *inaSolarSensor);
+
+    static Modbustatics arrSensor(
+        GlobalConfig::ARR_SLAVE_ID, "arr-1", GlobalConfig::mbSerial, ARRRegister::TIP_DAY, [](float v)
+        { return v; }); // tip count, no filter
+    static SelectedINA226Sensor inaAccuSensor(
+        1, "Accu voltage & current",
+        &Wire, GlobalConfig::INA226_ACCU_ADDRESS, INA226Measurement::BUS_VOLTAGE);
+    static SelectedINA226Sensor inaSolarSensor(
+        1, "Solar panel voltage & current",
+        &Wire, GlobalConfig::INA226_SOLAR_ADDRESS, INA226Measurement::BUS_VOLTAGE);
+    static SensorContext sensorCtx(arrSensor, inaAccuSensor, inaSolarSensor);
 
     static WiFiModule inet(
         GlobalConfig::ssid, GlobalConfig::password, GlobalConfig::hostname,

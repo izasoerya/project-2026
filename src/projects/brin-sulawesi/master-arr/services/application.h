@@ -4,7 +4,6 @@
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include <esp_task_wdt.h>
-#include "../consts/sensors.h"
 #include "../models/task_context.h"
 #include "../models/datastore.h"
 #include "ota/http_ota.h"

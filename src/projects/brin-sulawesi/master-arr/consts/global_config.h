@@ -95,7 +95,12 @@ namespace GlobalConfig
     constexpr const char *BROKER_MQTT = "monitoring.pantaudas.cloud";
     constexpr uint16_t PORT_MQTT = 443;
     constexpr HardwareSerial &mbSerial = Serial1;
-    constexpr uint8_t DEVICE_COUNT = 4;
+    // Same on every station: one ARR slave per bus
+    constexpr uint8_t ARR_SLAVE_ID = 1;
+
+    // INA226 addresses: accu at the factory default (A0 = A1 = GND), solar A0 = VCC
+    constexpr uint8_t INA226_ACCU_ADDRESS = 0x40;
+    constexpr uint8_t INA226_SOLAR_ADDRESS = 0x41;
 
     constexpr const char *NTP_SERVER_1 = "pool.ntp.org";
     constexpr const char *NTP_SERVER_2 = "time.google.com";

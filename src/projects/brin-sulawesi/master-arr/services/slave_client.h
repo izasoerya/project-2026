@@ -7,10 +7,6 @@
 #include "../consts/slave_registers.h"
 #include "../utils/bitmask.h"
 
-/**
- * Writes to the ARR slave's (rw) registers.
- * Reads go through Modbustatics (SensorContext::rainFall), ModbusBuilder is read-only.
- */
 class SlaveClient
 {
 private:
@@ -40,13 +36,13 @@ public:
         mb.clearTransmitBuffer();
         mb.setTransmitBuffer(0, regs[0]);
         mb.setTransmitBuffer(1, regs[1]);
-        return check(mb.writeMultipleRegisters(ModbusRegister::UNIX_TIME, 2), "time sync");
+        return check(mb.writeMultipleRegisters(ARRRegister::UNIX_TIME, 2), "time sync");
     }
 
     // Ask the slave to restart (it acks first, then reboots)
     static bool restart(uint8_t slaveId)
     {
-        return check(node(slaveId).writeSingleRegister(ModbusRegister::RESTART, 1), "restart");
+        return check(node(slaveId).writeSingleRegister(ARRRegister::RESTART, 1), "restart");
     }
 };
 

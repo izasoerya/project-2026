@@ -8,7 +8,7 @@
  * MUST match ModbusRegister in slave-arr/models/task_context.h.
  * 32-bit values span two registers, high word first (see BitMask).
  */
-namespace ModbusRegister
+namespace ARRRegister
 {
     constexpr uint16_t TIP_DAY = 0;        // (r)  tips since 00:00 (or current 24h window)
     constexpr uint16_t TIP_HALF_DAY = 1;   // (r)  tips since 00:00/12:00 (or current 12h window)
