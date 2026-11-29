@@ -84,18 +84,7 @@ private:
                                  const char *uuid, const CommandHooks &hooks)
     {
         CommandResult res;
-
-        // Legacy interval command has no "type": {"set_interval": <ms>}
-        const bool legacyInterval = !command["set_interval"].isNull();
         const char *type = command["type"];
-        if (type == nullptr && legacyInterval)
-            type = "set_interval";
-        if (type == nullptr)
-        {
-            Serial.println("[ERROR] Command payload requires a type");
-            res.reply = buildAck(uuid, false, "Missing command type");
-            return res;
-        }
 
         if (strcmp(type, "set_interval") == 0)
         {
@@ -105,11 +94,6 @@ private:
             if (command["intervalSeconds"].is<uint32_t>())
             {
                 intervalMs = command["intervalSeconds"].as<uint32_t>() * 1000UL;
-                valid = true;
-            }
-            else if (legacyInterval && command["set_interval"].is<uint32_t>())
-            {
-                intervalMs = command["set_interval"].as<uint32_t>();
                 valid = true;
             }
 
