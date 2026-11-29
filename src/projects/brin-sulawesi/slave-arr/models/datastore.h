@@ -4,9 +4,34 @@
 #pragma once
 
 #include <ArduinoJson.h>
-#include <esp_system.h>
+#include "../utils/sys_info.h"
 #include "../utils/bitmask.h"
+#include "../consts/global_config.h"
 #include "task_context.h" // ModbusRegister map
+
+/**
+ * Payload for /data, published every OTA_CHECK_INTERVAL. The rain itself goes to the
+ * master over Modbus, this is the slave's own system log.
+ *
+ * CSV column order MUST match the active sensor order on the dashboard
+ * (docs/Node-ARR-2-jalur-telemetri.md section 2):
+ *   1 latitude, 2 longitude, 3 rssi, 4 free_heap, 5 min_free_heap, 6 largest_block_heap
+ * Without CSV_WITH_LOCATION only columns 3-6 (station without the location sensors).
+ */
+struct SystemLogAggregate
+{
+    static const char *toCSV(int8_t rssi)
+    {
+        static char buffer[96];
+        int n = 0;
+        if (GlobalConfig::CSV_WITH_LOCATION)
+            n = snprintf(buffer, sizeof(buffer), "%.7f,%.7f,", GlobalConfig::LATITUDE, GlobalConfig::LONGITUDE);
+        snprintf(buffer + n, sizeof(buffer) - n, "%d,%lu,%lu,%lu", rssi,
+                 (unsigned long)SysInfo::freeHeap(), (unsigned long)SysInfo::minFreeHeap(),
+                 (unsigned long)SysInfo::largestBlock());
+        return buffer;
+    }
+};
 
 struct SensorObject
 {
@@ -58,8 +83,8 @@ struct ModbusSensorAgregate
                  "F_HEAP: %lu | MIN_F_HEAP: %lu | LARGEST_BLOCK: %lu\n",
                  _sensor.tippingDay, _sensor.tippingHalfDay, _sensor.tippingHour,
                  (unsigned long)_unixTime, _rssi, _slaveId, (unsigned long)_baudRate,
-                 (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
-                 (unsigned long)ESP.getMaxAllocHeap());
+                 (unsigned long)ESP.getFreeHeap(), (unsigned long)SysInfo::minFreeHeap(),
+                 (unsigned long)SysInfo::largestBlock());
         return buffer;
     }
 
@@ -83,9 +108,9 @@ struct ModbusSensorAgregate
         // System log
         datas[RSSI] = static_cast<uint16_t>(static_cast<int16_t>(_rssi));
         BitMask::encodeU32(ESP.getFreeHeap(), &datas[FREE_HEAP]);
-        BitMask::encodeU32(ESP.getMinFreeHeap(), &datas[MIN_FREE_HEAP]);
-        BitMask::encodeU32(ESP.getMaxAllocHeap(), &datas[LARGEST_BLOCK]);
-        datas[RESET_REASON] = static_cast<uint16_t>(esp_reset_reason());
+        BitMask::encodeU32(SysInfo::minFreeHeap(), &datas[MIN_FREE_HEAP]);
+        BitMask::encodeU32(SysInfo::largestBlock(), &datas[LARGEST_BLOCK]);
+        datas[RESET_REASON] = SysInfo::resetReason();
 
         // Config
         datas[SLAVE_ID] = _slaveId;
