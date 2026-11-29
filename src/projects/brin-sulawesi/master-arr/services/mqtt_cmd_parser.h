@@ -85,6 +85,12 @@ private:
     {
         CommandResult res;
         const char *type = command["type"];
+        if (type == nullptr)
+        {
+            Serial.println("[ERROR] Command payload requires a type");
+            res.reply = buildAck(uuid, false, "Missing command type");
+            return res;
+        }
 
         if (strcmp(type, "set_interval") == 0)
         {
