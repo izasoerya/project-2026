@@ -26,16 +26,16 @@ Bus: `Serial1` 9600 8N1, RX 20 / TX 21.
 
 | Device          | Slave ID           | Register | Use                                     |
 | --------------- | ------------------ | -------- | --------------------------------------- |
-| AWLR            | `DEVICE_ID` (1..9) | `0x100`  | water level (read)                      |
-| slave-turbidity | `DEVICE_ID + 10`   | 1        | NTU × 10, DFRobot formula (read, int16) |
-| slave-turbidity | `DEVICE_ID + 10`   | 4, 5     | calibration m × 1000, c × 10 (write)    |
-| slave-turbidity | `DEVICE_ID + 10`   | 8        | restart slave (write 1)                 |
+| AWLR            | 1                  | `0x100`  | water level (read)                      |
+| slave-turbidity | 2                  | 1        | NTU × 10, DFRobot formula (read, int16) |
+| slave-turbidity | 2                  | 4, 5     | calibration m × 1000, c × 10 (write)    |
+| slave-turbidity | 2                  | 8        | restart slave (write 1)                 |
 
 The turbidity slave supports FC03 and FC06 only, so every write is a single
 register write. Its full register map is in `slave-turbidity/docs/modbus-registers.md`.
 
 > The turbidity slave ships with ID **1**, the same ID as the AWLR on the same
-> bus. Set its register 9 to `DEVICE_ID + 10` (11 for WTQ-1) before installing.
+> bus. Set its register 9 to **2** before installing.
 
 ### Device Feature
 
@@ -92,16 +92,15 @@ Repeated (retained) `commandId` and OTA `jobId` are not executed twice; the
 stored ack / report is resent instead.
 
 > `set_turbidity_calibration` changes the slave's calibrated value (reg 2), but
-> the master reads reg 1 (DFRobot formula). Change the address of `turb_list` in
-> `consts/sensors.h` to 2 if the slave calibration should be used.
+> the master reads reg 1 (DFRobot formula). Change the turbidity register in
+> `main.cpp` to `TurbidityRegister::NTU_CALIB` if the slave calibration should be used.
 
 ### Code layout
 
 | Path                         | Content                                            |
 | ---------------------------- | -------------------------------------------------- |
-| `main.cpp`                   | WDT, sensor selection by `DEVICE_ID`, kernel start |
-| `consts/global_config.h`     | per-device config, topics, timings                 |
-| `consts/sensors.h`           | Modbus and INA226 sensor lists                     |
+| `main.cpp`                   | WDT, sensor setup, kernel start                    |
+| `consts/global_config.h`     | per-device config, slave ids, INA226 addresses     |
 | `consts/slave_registers.h`   | turbidity slave register map                       |
 | `services/fsm_kernel.h`      | sample → average → publish loop, calibration mode  |
 | `services/application.h`     | WiFi/MQTT connect, outbox, deferred OTA, sampling  |

@@ -3,39 +3,47 @@
 #include <esp_task_wdt.h>
 
 #include "consts/global_config.h"
-#include "consts/sensors.h"
+#include "consts/slave_registers.h"
+#include "sensor/configs/modbus_sensor.h"
+#include "sensor/configs/ina226_sensor.h"
+#include "sensor/filters/moving_average.h"
 #include "models/profile.h"
 #include "models/task_context.h"
 #include "services/fsm_kernel.h"
 #include "transmitter/configs/wifi_module.h"
 
+// Switch this alias to MockINA226Sensor for hardware-independent testing.
+using SelectedINA226Sensor = INA226Sensor;
+
 void setup()
 {
-    // Restart if the main loop hangs for WDT_TIMEOUT_S (feeds are in the kernel and long waits)
     esp_task_wdt_init(GlobalConfig::WDT_TIMEOUT_S, true);
     esp_task_wdt_add(NULL);
-
     esp_sleep_enable_timer_wakeup(GlobalConfig::DELAY_SAMPLING * 1000ULL); // used only if SLEEP_MODE
 
     Serial.begin(115200);
     Serial.printf("[INFO] Boot, reset reason %d\n", (int)esp_reset_reason());
     GlobalConfig::mbSerial.begin(9600, SERIAL_8N1, 20, 21);
-    static Modbustatics *turbSensor = nullptr;
-    static Modbustatics *awlrSensor = nullptr;
-    static INA226SensorInterface *inaAccuSensor = nullptr;
-    static INA226SensorInterface *inaSolarSensor = nullptr;
-    for (uint8_t i = 0; i < DEVICE_COUNT; i++)
-    {
-        if ((turb_list[i].getId() - 10) == DEVICE_ID) // Turbidity id start from 11
-            turbSensor = &turb_list[i];
-        if (awlr_list[i].getId() == DEVICE_ID) // AWLR id start from 1
-            awlrSensor = &awlr_list[i];
-        if (ina_accu_list[i].getId() == DEVICE_ID) // INA id start from 1
-            inaAccuSensor = &ina_accu_list[i];
-        if (ina_solar_list[i].getId() == DEVICE_ID) // INA id start from 1
-            inaSolarSensor = &ina_solar_list[i];
-    }
-    static SensorContext sensorCtx(*turbSensor, *awlrSensor, *inaAccuSensor, *inaSolarSensor);
+
+    static Modbustatics awlrSensor(
+        GlobalConfig::AWLR_SLAVE_ID, "awlr-1", GlobalConfig::mbSerial, AWLRRegister::DISTANCE_PROCESSED, [](float v)
+        {
+            static MovingAverageFilter mvFilter(20);
+            mvFilter.filter(v); // filters v in place
+            return v; });
+    static Modbustatics turbSensor(
+        GlobalConfig::TURBIDITY_SLAVE_ID, "turb-ln-1", GlobalConfig::mbSerial, TurbidityRegister::NTU_DFROBOT, [](float v)
+        {
+            static MovingAverageFilter mvFilter(20);
+            mvFilter.filter(v); // filters v in place
+            return v; });
+    static SelectedINA226Sensor inaAccuSensor(
+        1, "Accu voltage & current",
+        &Wire, GlobalConfig::INA226_ACCU_ADDRESS, INA226Measurement::BUS_VOLTAGE);
+    static SelectedINA226Sensor inaSolarSensor(
+        1, "Solar panel voltage & current",
+        &Wire, GlobalConfig::INA226_SOLAR_ADDRESS, INA226Measurement::BUS_VOLTAGE);
+    static SensorContext sensorCtx(turbSensor, awlrSensor, inaAccuSensor, inaSolarSensor);
 
     static WiFiModule inet(
         GlobalConfig::ssid, GlobalConfig::password, GlobalConfig::hostname,
