@@ -38,6 +38,7 @@ private:
     uint16_t _sampleCount = 0;
     float _sumTurbidity = 0, _sumAwlr = 0, _sumAccu = 0, _sumPanel = 0;
     uint16_t _nTurbidity = 0, _nAwlr = 0, _nAccu = 0, _nPanel = 0;
+    SensorObject _lastSample = {}; // window status = status of the latest sample
 
     void loadConfig()
     {
@@ -60,45 +61,53 @@ private:
         _sampleCount = 0;
         _sumTurbidity = _sumAwlr = _sumAccu = _sumPanel = 0;
         _nTurbidity = _nAwlr = _nAccu = _nPanel = 0;
+        _lastSample = {};
     }
 
-    static void add(float value, bool valid, float &sum, uint16_t &n)
+    // Substituted (+-20%) values of a sensor in error are not averaged
+    static void add(float value, int16_t status, float &sum, uint16_t &n)
     {
-        if (!valid)
+        if (!SensorStatus::isOk(status))
             return;
         sum += value;
         n++;
     }
 
-    static float mean(float sum, uint16_t n, float fallback)
+    // Status OK: mean of the window's valid readings. Error: latest valid reading +-20%
+    static float windowValue(int16_t status, float sum, uint16_t n, float lastValid)
     {
-        return n ? sum / n : fallback;
+        if (SensorStatus::isOk(status) && n)
+            return sum / n;
+        return LastValid::jittered(lastValid);
     }
 
     void accumulate(const SensorObject &s)
     {
         _sampleCount++;
-        add(s.turbidity, s.turbidity >= 0, _sumTurbidity, _nTurbidity);
-        add(s.awlr, s.awlr >= 0, _sumAwlr, _nAwlr);
-        add(s.voltAccu, s.voltAccu > 0, _sumAccu, _nAccu);
-        add(s.voltPanel, s.voltPanel >= 0, _sumPanel, _nPanel);
+        _lastSample = s;
+        add(s.turbidity, s.statusTurbidity, _sumTurbidity, _nTurbidity);
+        add(s.awlr, s.statusAwlr, _sumAwlr, _nAwlr);
+        add(s.voltAccu, s.statusAccu, _sumAccu, _nAccu);
+        add(s.voltPanel, s.statusPanel, _sumPanel, _nPanel);
     }
 
-    // A window without any valid reading reports the error value instead of 0
     SensorObject average() const
     {
-        return SensorObject{
-            .turbidity = mean(_sumTurbidity, _nTurbidity, GlobalConfig::SENSOR_ERROR),
-            .awlr = mean(_sumAwlr, _nAwlr, GlobalConfig::SENSOR_ERROR),
-            .voltAccu = mean(_sumAccu, _nAccu, GlobalConfig::SENSOR_ERROR),
-            .voltPanel = mean(_sumPanel, _nPanel, GlobalConfig::SENSOR_ERROR),
-        };
+        const LastValid &last = LastValid::instance();
+        SensorObject avg = _lastSample; // statuses
+        avg.turbidity = windowValue(avg.statusTurbidity, _sumTurbidity, _nTurbidity, last.turbidity);
+        avg.awlr = windowValue(avg.statusAwlr, _sumAwlr, _nAwlr, last.awlr);
+        avg.voltAccu = windowValue(avg.statusAccu, _sumAccu, _nAccu, last.voltAccu);
+        avg.voltPanel = windowValue(avg.statusPanel, _sumPanel, _nPanel, last.voltPanel);
+        return avg;
     }
 
     // A failed INA read is UNKNOWN, not DANGER: never suspend the station on a bad reading
-    void updateBatteryState(float voltage)
+    // (the substituted +-20% value must not drive the battery state)
+    void updateBatteryState(const SensorObject &s)
     {
-        if (voltage <= 0)
+        const float voltage = s.voltAccu;
+        if (!SensorStatus::isOk(s.statusAccu) || voltage <= 0)
             _battState = BatteryState::UNKNOWN_BATTERY_STATE;
         else if (voltage < _batteryProfile.getBottomSet())
             _battState = BatteryState::DANGER_STATE;
@@ -207,7 +216,7 @@ public:
 
         const SensorObject sensorData = Application::samplingTask(_sensorCtx);
         accumulate(sensorData);
-        updateBatteryState(sensorData.voltAccu);
+        updateBatteryState(sensorData);
 
         // === Publish ===
         if (_sampleCount >= _samplesPerPublish)

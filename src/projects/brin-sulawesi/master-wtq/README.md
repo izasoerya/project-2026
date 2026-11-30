@@ -56,20 +56,39 @@ dashboard in the same order (see `docs/wtq-1.md` section 2):
 
 | Col | Key                  | Value                                     |
 | --- | -------------------- | ----------------------------------------- |
-| 1   | `latitude`           | `WTQ_LATITUDE` (fixed, per DEVICE_ID)     |
-| 2   | `longitude`          | `WTQ_LONGITUDE` (fixed, per DEVICE_ID)    |
-| 3   | `turbidity`          | NTU × 10 (turbidity reg 1, avg of window) |
-| 4   | `tinggi_muka_air`    | AWLR raw reading (avg of window)          |
-| 5   | `v_accu`             | accu voltage (avg of window)              |
-| 6   | `v_panel`            | solar/input voltage (avg of window)       |
-| 7   | `profile`            | always `1`                                |
-| 8   | `rssi`               | dBm                                       |
-| 9   | `free_heap`          | bytes                                     |
-| 10  | `min_free_heap`      | bytes                                     |
-| 11  | `largest_block_heap` | bytes                                     |
+| 1   | `turbidity`          | NTU × 10 (turbidity reg 1, avg of window) |
+| 2   | `tinggi_muka_air`    | AWLR raw reading (avg of window)          |
+| 3   | `v_accu`             | accu voltage (avg of window)              |
+| 4   | `v_panel`            | solar/input voltage (avg of window)       |
+| 5   | `profile`            | always `1`                                |
+| 6   | `rssi`               | dBm                                       |
+| 7   | `free_heap`          | bytes                                     |
+| 8   | `min_free_heap`      | bytes                                     |
+| 9   | `largest_block_heap` | bytes                                     |
+| 10  | `status_turbidity`   | turbidity slave status                    |
+| 11  | `status_awlr`        | AWLR status                               |
+| 12  | `status_ina`         | INA226 status (accu, then solar)          |
 
-Negative values are error codes: a Modbus error (e.g. `-226` no response) or
-`-999` turbidity sensor fault. `-226` on a voltage means the INA226 did not respond.
+Status columns: `1` = sensor working, negative = error code:
+
+| Code   | Meaning                                                      |
+| ------ | ------------------------------------------------------------ |
+| `-226` | Modbus slave did not respond, or INA226 begin / I2C failed   |
+| `-999` | turbidity slave reports a sensor fault                       |
+| `-N`   | other Modbus error N (e.g. `-2` illegal data address)        |
+
+Modbus status comes from the read itself, INA226 status from `begin()`.
+`status_ina` reports the first failing INA226 (accu before solar).
+
+While a sensor is in error its value column carries the latest valid reading
+with a random ±20% multiplier, so the chart keeps a plausible value; use the
+status column to tell real data from filled-in data. Before the first valid
+reading since boot the value is the error code itself. Filled-in values are not
+averaged into the window, and a failing accu INA226 never changes the battery
+state (publishing is not skipped on it).
+
+A window's status is the status of its last sample: OK sends the mean of the
+window's valid readings, error sends the latest valid reading ±20%.
 Turbidity is sent unscaled, so the dashboard formula must divide it by 10.
 
 ### `/cmd` types

@@ -225,17 +225,45 @@ public:
             statusSolar = ctx->solarINA.begin();
         }
 
-        // Turbidity register is int16 (NTU x10); -999 = sensor disconnected / saturated
+        SensorObject sensor = {};
+
         const int16_t turbidityReg = static_cast<int16_t>(resTurbidity.value);
-        SensorObject sensor = SensorObject{
-            .turbidity = resTurbidity.isOk() ? static_cast<float>(turbidityReg)
-                                             : -static_cast<float>(resTurbidity.error),
-            .awlr = resAWLR.isOk() ? static_cast<float>(resAWLR.value)
-                                   : -static_cast<float>(resAWLR.error),
-            .voltAccu = statusAccu ? ctx->accuINA.readBusVoltage() : GlobalConfig::SENSOR_ERROR,
-            .voltPanel = statusSolar ? ctx->solarINA.readBusVoltage() : GlobalConfig::SENSOR_ERROR};
+        if (!resTurbidity.isOk())
+            sensor.statusTurbidity = modbusStatus(resTurbidity);
+        else if (turbidityReg == SensorStatus::TURBIDITY_FAULT)
+            sensor.statusTurbidity = SensorStatus::TURBIDITY_FAULT;
+        else
+            sensor.statusTurbidity = SensorStatus::OK;
+        sensor.statusAwlr = modbusStatus(resAWLR);
+        sensor.statusAccu = statusAccu ? SensorStatus::OK : SensorStatus::NO_RESPONSE;
+        sensor.statusPanel = statusSolar ? SensorStatus::OK : SensorStatus::NO_RESPONSE;
+
+        LastValid &last = LastValid::instance();
+        sensor.turbidity = resolve(sensor.statusTurbidity, static_cast<float>(turbidityReg), last.turbidity);
+        sensor.awlr = resolve(sensor.statusAwlr, static_cast<float>(resAWLR.value), last.awlr);
+        sensor.voltAccu = resolve(sensor.statusAccu, statusAccu ? ctx->accuINA.readBusVoltage() : 0, last.voltAccu);
+        sensor.voltPanel = resolve(sensor.statusPanel, statusSolar ? ctx->solarINA.readBusVoltage() : 0, last.voltPanel);
+
         Serial.printf("[INFO] Sensor Data: %s\n", sensor.toString());
         return sensor;
+    }
+
+private:
+    // OK, or the negated Modbus error code (e.g. -226 = 0xE2 response timed out)
+    static int16_t modbusStatus(const ReadResult &res)
+    {
+        return res.isOk() ? SensorStatus::OK : -static_cast<int16_t>(res.error);
+    }
+
+    // OK: keep the reading and remember it. Error: latest valid reading +-20% (error code if none yet)
+    static float resolve(int16_t status, float reading, float &lastValid)
+    {
+        if (SensorStatus::isOk(status))
+        {
+            lastValid = reading;
+            return reading;
+        }
+        return LastValid::jittered(lastValid);
     }
 };
 
