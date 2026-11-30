@@ -10,6 +10,8 @@
 
 struct SensorContext
 {
+    const uint8_t PIN_RX = 0;
+    const uint8_t PIN_TX = 1;
     const uint8_t PIN_SDA = 6;
     const uint8_t PIN_SCL = 7;
 

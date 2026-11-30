@@ -22,16 +22,15 @@ void setup()
 
     Serial.begin(115200);
     Serial.printf("[INFO] Boot, reset reason %d\n", (int)esp_reset_reason());
-    GlobalConfig::mbSerial.begin(9600, SERIAL_8N1, 0, 1);
 
     static Modbustatics awlrSensor(
-        GlobalConfig::AWLR_SLAVE_ID, "awlr-1", GlobalConfig::mbSerial, AWLRRegister::DISTANCE_PROCESSED, [](float v)
+        GlobalConfig::AWLR_SLAVE_ID, "Water Level Sensor", GlobalConfig::mbSerial, AWLRRegister::DISTANCE_PROCESSED, [](float v)
         {
             static MovingAverageFilter mvFilter(20);
             mvFilter.filter(v); // filters v in place
             return v; });
     static Modbustatics turbSensor(
-        GlobalConfig::TURBIDITY_SLAVE_ID, "turb-ln-1", GlobalConfig::mbSerial, TurbidityRegister::NTU_DFROBOT, [](float v)
+        GlobalConfig::TURBIDITY_SLAVE_ID, "Turbidity Sensor", GlobalConfig::mbSerial, TurbidityRegister::NTU_DFROBOT, [](float v)
         {
             static MovingAverageFilter mvFilter(20);
             mvFilter.filter(v); // filters v in place
@@ -43,6 +42,7 @@ void setup()
         1, "Solar panel voltage & current",
         &Wire, GlobalConfig::INA226_SOLAR_ADDRESS, INA226Measurement::BUS_VOLTAGE);
     static SensorContext sensorCtx(turbSensor, awlrSensor, inaAccuSensor, inaSolarSensor);
+    GlobalConfig::mbSerial.begin(9600, SERIAL_8N1, sensorCtx.PIN_RX, sensorCtx.PIN_TX);
 
     static WiFiModule inet(
         GlobalConfig::ssid, GlobalConfig::password, GlobalConfig::hostname,
