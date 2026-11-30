@@ -39,7 +39,7 @@ register write. Its full register map is in `slave-turbidity/docs/modbus-registe
 
 ### Device Feature
 
-1. Sample every `DELAY_SAMPLING` (10 s on WTQ-1), average every publish interval
+1. Sample every `DELAY_SAMPLING` (10 s on WTQ-1), publish 3 rows (bottom, average, top) every publish interval
    (default `DELAY_TX`, 60 s on WTQ-1). Only valid readings are averaged.
 2. WiFi is off between publish windows to save power
 3. Log system data (rssi, free heap, min free heap, largest block)
@@ -56,10 +56,10 @@ dashboard in the same order (see `docs/wtq-1.md` section 2):
 
 | Col | Key                  | Value                                     |
 | --- | -------------------- | ----------------------------------------- |
-| 1   | `turbidity`          | NTU × 10 (turbidity reg 1, avg of window) |
-| 2   | `tinggi_muka_air`    | AWLR raw reading (avg of window)          |
-| 3   | `v_accu`             | accu voltage (avg of window)              |
-| 4   | `v_panel`            | solar/input voltage (avg of window)       |
+| 1   | `turbidity`          | NTU × 10 (turbidity reg 1)                |
+| 2   | `tinggi_muka_air`    | AWLR raw reading                          |
+| 3   | `v_accu`             | accu voltage                              |
+| 4   | `v_panel`            | solar/input voltage                       |
 | 5   | `profile`            | always `1`                                |
 | 6   | `rssi`               | dBm                                       |
 | 7   | `free_heap`          | bytes                                     |
@@ -87,8 +87,15 @@ reading since boot the value is the error code itself. Filled-in values are not
 averaged into the window, and a failing accu INA226 never changes the battery
 state (publishing is not skipped on it).
 
-A window's status is the status of its last sample: OK sends the mean of the
-window's valid readings, error sends the latest valid reading ±20%.
+Every publish interval sends **3 rows** to `/data`, in this order, whatever the
+interval: **bottom** (min), **average**, **top** (max) of the window's valid
+readings, each sensor on its own. With one sample per window (interval =
+`DELAY_SAMPLING`) the three rows are equal. A failed publish resumes at the
+first unsent row.
+
+A window's status is the status of its last sample, the same in all 3 rows. OK
+sends the window's bottom / average / top; error sends three latest-valid ±20%
+values, sorted so bottom ≤ average ≤ top.
 Turbidity is sent unscaled, so the dashboard formula must divide it by 10.
 
 ### `/cmd` types
@@ -99,7 +106,7 @@ or from `payload` if the envelope has none.
 
 | `type`                  | Fields                                              | Effect                                                 |
 | ----------------------- | --------------------------------------------------- | ------------------------------------------------------ |
-| `set_interval`          | `intervalSeconds` (10..1800)                        | publish interval, applied after the next publish       |
+| `set_interval`          | `intervalSeconds` (30..1800)                        | publish interval, applied after the next publish       |
 | `reset`                 |                                                     | ack, then restart the master                           |
 | `restart_slave`         |                                                     | restart the turbidity slave (reg 8)                    |
 | `set_calibration_value` | `sensorKey`: `turbidity`; `m`, `c`                  | write turbidity slave regs 4-5, saved in its EEPROM    |

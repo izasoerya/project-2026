@@ -180,6 +180,7 @@ namespace GlobalConfig
     constexpr uint8_t INA226_SOLAR_ADDRESS = 0x41;
 
     constexpr uint32_t WDT_TIMEOUT_S = 60;                         // task watchdog, in s
+    constexpr uint32_t MIN_INTERVAL_TX = 30UL * 1000UL;            // min publish interval (30 s), in ms
     constexpr uint32_t MAX_INTERVAL_TX = 30UL * 60UL * 1000UL;     // max publish interval (30 min), in ms
     constexpr uint32_t CALIBRATION_TIMEOUT = 15UL * 60UL * 1000UL; // leave calibration mode after 15 min, in ms
     constexpr uint8_t QOS_DATA = 1;                                // see docs/wtq-1.md
@@ -188,6 +189,7 @@ namespace GlobalConfig
 
     constexpr uint32_t DELAY_SAMPLING = WTQ_DELAY_SAMPLING;
     constexpr uint32_t DELAY_TX = WTQ_DELAY_TX;
+    static_assert(DELAY_SAMPLING <= MIN_INTERVAL_TX, "DELAY_SAMPLING must fit in the minimum publish interval");
     constexpr const char *ssid = WTQ_SSID;
     constexpr const char *password = WTQ_WIFI_PASSWORD;
     constexpr const char *hostname = WTQ_HOSTNAME;

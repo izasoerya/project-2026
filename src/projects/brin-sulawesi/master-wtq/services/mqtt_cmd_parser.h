@@ -113,11 +113,11 @@ private:
                 valid = true;
             }
 
-            if (!valid || intervalMs < GlobalConfig::DELAY_SAMPLING || intervalMs > GlobalConfig::MAX_INTERVAL_TX)
+            if (!valid || intervalMs < GlobalConfig::MIN_INTERVAL_TX || intervalMs > GlobalConfig::MAX_INTERVAL_TX)
             {
                 static char msg[64];
                 snprintf(msg, sizeof(msg), "intervalSeconds must be %lu..%lu",
-                         (unsigned long)(GlobalConfig::DELAY_SAMPLING / 1000),
+                         (unsigned long)(GlobalConfig::MIN_INTERVAL_TX / 1000),
                          (unsigned long)(GlobalConfig::MAX_INTERVAL_TX / 1000));
                 Serial.printf("[ERROR] set_interval: %s\n", msg);
                 res.reply = buildAck(uuid, false, msg);

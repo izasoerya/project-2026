@@ -1,14 +1,39 @@
 #if !defined(DEEP_SLEEP_KERNEL_H)
 #define DEEP_SLEEP_KERNEL_H
 
+#include <algorithm>
 #include <esp_task_wdt.h>
 #include "application.h"
 #include "db.h"
 #include "../models/task_context.h"
 
 /**
+ * Bottom / average / top of one sensor over a publish window, valid readings only.
+ */
+struct WindowStat
+{
+    float sum = 0;
+    float bot = 0;
+    float top = 0;
+    uint16_t n = 0;
+
+    void add(float value)
+    {
+        if (n == 0 || value < bot)
+            bot = value;
+        if (n == 0 || value > top)
+            top = value;
+        sum += value;
+        n++;
+    }
+
+    float avg() const { return sum / n; }
+};
+
+/**
  * One loop() = one sample every DELAY_SAMPLING.
- * Every _samplesPerPublish samples: WiFi + MQTT up, listen /cmd /ota /ping, publish /data.
+ * Every _samplesPerPublish samples: WiFi + MQTT up, listen /cmd /ota /ping, publish 3 /data rows
+ * (bottom, average, top of the window), whatever the interval.
  * WiFi stays off between publishes.
  */
 class FSMKernel
@@ -34,15 +59,25 @@ private:
     uint16_t _samplesPerPublish = 1;                    // derived from _intervalPublish
     Profile _batteryProfile;
 
-    // Sample accumulation, only valid readings are averaged
+    // Window rows published in this order
+    enum WindowRow : uint8_t
+    {
+        ROW_BOT = 0,
+        ROW_AVG,
+        ROW_TOP,
+        ROW_COUNT
+    };
+
+    // Sample accumulation, only valid readings count
     uint16_t _sampleCount = 0;
-    float _sumTurbidity = 0, _sumAwlr = 0, _sumAccu = 0, _sumPanel = 0;
-    uint16_t _nTurbidity = 0, _nAwlr = 0, _nAccu = 0, _nPanel = 0;
+    WindowStat _turbidity, _awlr, _accu, _panel;
     SensorObject _lastSample = {}; // window status = status of the latest sample
 
     void loadConfig()
     {
         uint32_t interval = DB::getInterval(GlobalConfig::DELAY_TX);
+        if (interval < GlobalConfig::MIN_INTERVAL_TX) // e.g. saved by an older firmware
+            interval = GlobalConfig::MIN_INTERVAL_TX;
         if (interval > GlobalConfig::MAX_INTERVAL_TX)
             interval = GlobalConfig::MAX_INTERVAL_TX;
         _intervalPublish = interval;
@@ -59,47 +94,64 @@ private:
     void resetSamples()
     {
         _sampleCount = 0;
-        _sumTurbidity = _sumAwlr = _sumAccu = _sumPanel = 0;
-        _nTurbidity = _nAwlr = _nAccu = _nPanel = 0;
+        _turbidity = _awlr = _accu = _panel = WindowStat();
         _lastSample = {};
     }
 
-    // Substituted (+-20%) values of a sensor in error are not averaged
-    static void add(float value, int16_t status, float &sum, uint16_t &n)
+    // Substituted (+-20%) values of a sensor in error are not counted
+    static void add(WindowStat &stat, float value, int16_t status)
     {
-        if (!SensorStatus::isOk(status))
-            return;
-        sum += value;
-        n++;
-    }
-
-    // Status OK: mean of the window's valid readings. Error: latest valid reading +-20%
-    static float windowValue(int16_t status, float sum, uint16_t n, float lastValid)
-    {
-        if (SensorStatus::isOk(status) && n)
-            return sum / n;
-        return LastValid::jittered(lastValid);
+        if (SensorStatus::isOk(status))
+            stat.add(value);
     }
 
     void accumulate(const SensorObject &s)
     {
         _sampleCount++;
         _lastSample = s;
-        add(s.turbidity, s.statusTurbidity, _sumTurbidity, _nTurbidity);
-        add(s.awlr, s.statusAwlr, _sumAwlr, _nAwlr);
-        add(s.voltAccu, s.statusAccu, _sumAccu, _nAccu);
-        add(s.voltPanel, s.statusPanel, _sumPanel, _nPanel);
+        add(_turbidity, s.turbidity, s.statusTurbidity);
+        add(_awlr, s.awlr, s.statusAwlr);
+        add(_accu, s.voltAccu, s.statusAccu);
+        add(_panel, s.voltPanel, s.statusPanel);
     }
 
-    SensorObject average() const
+    /**
+     * Bottom / average / top of one sensor into out[ROW_BOT..ROW_TOP].
+     * Status OK: the window's valid readings. Error: three latest-valid +-20% values,
+     * sorted so bottom <= average <= top still holds.
+     */
+    static void windowValues(const WindowStat &stat, int16_t status, float lastValid, float out[ROW_COUNT])
+    {
+        if (SensorStatus::isOk(status) && stat.n)
+        {
+            out[ROW_BOT] = stat.bot;
+            out[ROW_AVG] = stat.avg();
+            out[ROW_TOP] = stat.top;
+            return;
+        }
+        for (uint8_t i = 0; i < ROW_COUNT; i++)
+            out[i] = LastValid::jittered(lastValid);
+        std::sort(out, out + ROW_COUNT);
+    }
+
+    // rows[ROW_BOT], rows[ROW_AVG], rows[ROW_TOP], statuses = latest sample
+    void windowRows(SensorObject rows[ROW_COUNT]) const
     {
         const LastValid &last = LastValid::instance();
-        SensorObject avg = _lastSample; // statuses
-        avg.turbidity = windowValue(avg.statusTurbidity, _sumTurbidity, _nTurbidity, last.turbidity);
-        avg.awlr = windowValue(avg.statusAwlr, _sumAwlr, _nAwlr, last.awlr);
-        avg.voltAccu = windowValue(avg.statusAccu, _sumAccu, _nAccu, last.voltAccu);
-        avg.voltPanel = windowValue(avg.statusPanel, _sumPanel, _nPanel, last.voltPanel);
-        return avg;
+        float turbidity[ROW_COUNT], awlr[ROW_COUNT], accu[ROW_COUNT], panel[ROW_COUNT];
+        windowValues(_turbidity, _lastSample.statusTurbidity, last.turbidity, turbidity);
+        windowValues(_awlr, _lastSample.statusAwlr, last.awlr, awlr);
+        windowValues(_accu, _lastSample.statusAccu, last.voltAccu, accu);
+        windowValues(_panel, _lastSample.statusPanel, last.voltPanel, panel);
+
+        for (uint8_t i = 0; i < ROW_COUNT; i++)
+        {
+            rows[i] = _lastSample;
+            rows[i].turbidity = turbidity[i];
+            rows[i].awlr = awlr[i];
+            rows[i].voltAccu = accu[i];
+            rows[i].voltPanel = panel[i];
+        }
     }
 
     // A failed INA read is UNKNOWN, not DANGER: never suspend the station on a bad reading
@@ -120,11 +172,13 @@ private:
     void publishWindow()
     {
         Serial.println("[INFO] ON Publish State");
-        const SensorObject averagedSensor = average();
+        SensorObject rows[ROW_COUNT];
+        windowRows(rows);
 
-        bool isPublishSuccess = false;
+        // Rows go out in order bot, avg, top; a retry resumes at the first unsent row
+        uint8_t sent = 0;
         const uint32_t attemptedTimestamp = millis();
-        while (!isPublishSuccess &&
+        while (sent < ROW_COUNT &&
                millis() - attemptedTimestamp < TIMEOUT_PUBLISH)
         {
             esp_task_wdt_reset();
@@ -133,16 +187,21 @@ private:
 
             if (Application::connectToMqttTask(_netCtx, _hooks))
             {
-                SensorLogAggregate agregateData(averagedSensor);
-                isPublishSuccess = Application::publishMqttTask(
-                    _netCtx, agregateData.toCSV(_netCtx->wifi.getRssi()));
+                while (sent < ROW_COUNT)
+                {
+                    SensorLogAggregate row(rows[sent]);
+                    if (!Application::publishMqttTask(_netCtx, row.toCSV(_netCtx->wifi.getRssi())))
+                        break;
+                    sent++;
+                }
             }
 
-            if (!isPublishSuccess)
+            if (sent < ROW_COUNT)
                 delay(RETRY_BACKOFF_PUBLISH); // Backoff before retrying
         }
-        if (!isPublishSuccess)
-            Serial.println("[ERROR] Publish timed out, data for this window dropped");
+        if (sent < ROW_COUNT)
+            Serial.printf("[ERROR] Publish timed out, %u of %u rows of this window dropped\n",
+                          (unsigned)(ROW_COUNT - sent), (unsigned)ROW_COUNT);
 
         esp_task_wdt_reset();
         Application::flushOutbox(_netCtx); // handles a disconnected client, restarts if requested
