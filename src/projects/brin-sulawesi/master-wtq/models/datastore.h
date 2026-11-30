@@ -51,8 +51,7 @@ struct SensorLogAggregate
     {
         static char buffer[160];
         snprintf(buffer, sizeof(buffer),
-                 "%.6f,%.6f,%.1f,%.1f,%.1f,%.1f,%d,%d,%lu,%lu,%lu",
-                 GlobalConfig::LATITUDE, GlobalConfig::LONGITUDE,
+                 "%.1f,%.1f,%.1f,%.1f,%d,%d,%lu,%lu,%lu",
                  sensor.turbidity, sensor.awlr, sensor.voltAccu, sensor.voltPanel, 1, rssi,
                  (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
                  (unsigned long)ESP.getMaxAllocHeap());

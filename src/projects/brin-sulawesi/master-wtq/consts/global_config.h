@@ -12,8 +12,6 @@
 #endif
 
 #if DEVICE_ID == 1
-#define WTQ_LATITUDE -7.8367746
-#define WTQ_LONGITUDE 110.3421102
 #define WTQ_DELAY_SAMPLING 10000
 #define WTQ_DELAY_TX 60000
 #define WTQ_SSID "Subhanallah"
@@ -30,8 +28,6 @@
 #define WTQ_PING_TOPIC "devices/WaterQ-1/ping"
 #define WTQ_PING_RESPONSE_TOPIC "devices/WaterQ-1/pong"
 #elif DEVICE_ID == 2
-#define WTQ_LATITUDE 0.0
-#define WTQ_LONGITUDE 0.0
 #define WTQ_DELAY_SAMPLING 0
 #define WTQ_DELAY_TX 0
 #define WTQ_SSID "TODO_DEVICE_2_SSID"
@@ -49,8 +45,6 @@
 #define WTQ_PING_RESPONSE_TOPIC "TODO_DEVICE_2_PING_RESPONSE_TOPIC"
 #error "Fill in the DEVICE_ID 2 configuration placeholders before building"
 #elif DEVICE_ID == 3
-#define WTQ_LATITUDE 0.0
-#define WTQ_LONGITUDE 0.0
 #define WTQ_DELAY_SAMPLING 0
 #define WTQ_DELAY_TX 0
 #define WTQ_SSID "TODO_DEVICE_3_SSID"
@@ -68,8 +62,6 @@
 #define WTQ_PING_RESPONSE_TOPIC "TODO_DEVICE_3_PING_RESPONSE_TOPIC"
 #error "Fill in the DEVICE_ID 3 configuration placeholders before building"
 #elif DEVICE_ID == 4
-#define WTQ_LATITUDE 0.0
-#define WTQ_LONGITUDE 0.0
 #define WTQ_DELAY_SAMPLING 0
 #define WTQ_DELAY_TX 0
 #define WTQ_SSID "TODO_DEVICE_4_SSID"
@@ -87,8 +79,6 @@
 #define WTQ_PING_RESPONSE_TOPIC "TODO_DEVICE_4_PING_RESPONSE_TOPIC"
 #error "Fill in the DEVICE_ID 4 configuration placeholders before building"
 #elif DEVICE_ID == 5
-#define WTQ_LATITUDE 0.0
-#define WTQ_LONGITUDE 0.0
 #define WTQ_DELAY_SAMPLING 0
 #define WTQ_DELAY_TX 0
 #define WTQ_SSID "TODO_DEVICE_5_SSID"
@@ -106,8 +96,6 @@
 #define WTQ_PING_RESPONSE_TOPIC "TODO_DEVICE_5_PING_RESPONSE_TOPIC"
 #error "Fill in the DEVICE_ID 5 configuration placeholders before building"
 #elif DEVICE_ID == 6
-#define WTQ_LATITUDE 0.0
-#define WTQ_LONGITUDE 0.0
 #define WTQ_DELAY_SAMPLING 0
 #define WTQ_DELAY_TX 0
 #define WTQ_SSID "TODO_DEVICE_6_SSID"
@@ -125,8 +113,6 @@
 #define WTQ_PING_RESPONSE_TOPIC "TODO_DEVICE_6_PING_RESPONSE_TOPIC"
 #error "Fill in the DEVICE_ID 6 configuration placeholders before building"
 #elif DEVICE_ID == 7
-#define WTQ_LATITUDE 0.0
-#define WTQ_LONGITUDE 0.0
 #define WTQ_DELAY_SAMPLING 0
 #define WTQ_DELAY_TX 0
 #define WTQ_SSID "TODO_DEVICE_7_SSID"
@@ -144,8 +130,6 @@
 #define WTQ_PING_RESPONSE_TOPIC "TODO_DEVICE_7_PING_RESPONSE_TOPIC"
 #error "Fill in the DEVICE_ID 7 configuration placeholders before building"
 #elif DEVICE_ID == 8
-#define WTQ_LATITUDE 0.0
-#define WTQ_LONGITUDE 0.0
 #define WTQ_DELAY_SAMPLING 0
 #define WTQ_DELAY_TX 0
 #define WTQ_SSID "TODO_DEVICE_8_SSID"
@@ -163,8 +147,6 @@
 #define WTQ_PING_RESPONSE_TOPIC "TODO_DEVICE_8_PING_RESPONSE_TOPIC"
 #error "Fill in the DEVICE_ID 8 configuration placeholders before building"
 #elif DEVICE_ID == 9
-#define WTQ_LATITUDE 0.0
-#define WTQ_LONGITUDE 0.0
 #define WTQ_DELAY_SAMPLING 0
 #define WTQ_DELAY_TX 0
 #define WTQ_SSID "TODO_DEVICE_9_SSID"
@@ -204,8 +186,6 @@ namespace GlobalConfig
     constexpr uint8_t QOS_SUBSCRIBE = 1;                           // QoS 1 so retained /cmd /ota /ping are delivered
     constexpr float SENSOR_ERROR = -0xE2;                          // value sent when a sensor can't be read
 
-    constexpr float LATITUDE = WTQ_LATITUDE;
-    constexpr float LONGITUDE = WTQ_LONGITUDE;
     constexpr uint32_t DELAY_SAMPLING = WTQ_DELAY_SAMPLING;
     constexpr uint32_t DELAY_TX = WTQ_DELAY_TX;
     constexpr const char *ssid = WTQ_SSID;
