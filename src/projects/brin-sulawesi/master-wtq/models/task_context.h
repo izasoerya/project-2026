@@ -12,8 +12,8 @@ struct SensorContext
 {
     const uint8_t PIN_RX = 0;
     const uint8_t PIN_TX = 1;
-    const uint8_t PIN_SDA = 6;
-    const uint8_t PIN_SCL = 7;
+    const uint8_t PIN_SDA = 8;
+    const uint8_t PIN_SCL = 9;
 
     Modbustatics &turbidity;
     Modbustatics &awlr;
@@ -38,29 +38,6 @@ struct NetworkingContext
     BaseMQTT &mqtt;
 
     NetworkingContext(WiFiModule &w, BaseMQTT &m) : wifi(w), mqtt(m) {}
-};
-
-struct MQTTContext
-{
-    static void onMessage(const char *topic, const char *payload) {}
-};
-
-struct ApplicationContext
-{
-    volatile AppState state;
-    Modbustatics *mbTurbidity;
-    Modbustatics *mbAwlr;
-    Profile *batteryProfile;
-    SemaphoreHandle_t mutex;
-
-    ApplicationContext()
-    {
-        state = AppState::NORMAL;
-        mbTurbidity = nullptr;
-        mbAwlr = nullptr;
-        batteryProfile = nullptr;
-        mutex = xSemaphoreCreateMutex();
-    }
 };
 
 #endif // SHARED_MODBUS_OBJECT_H
