@@ -24,13 +24,15 @@ void setup()
     Serial.printf("[INFO] Boot, reset reason %d\n", (int)esp_reset_reason());
 
     static Modbustatics awlrSensor(
-        GlobalConfig::AWLR_SLAVE_ID, "Water Level Sensor", GlobalConfig::mbSerial, AWLRRegister::DISTANCE_PROCESSED, [](float v)
+        GlobalConfig::AWLR_SLAVE_ID, "Water Level Sensor",
+        GlobalConfig::mbSerial, AWLRRegister::DISTANCE_PROCESSED, [](float v)
         {
             static MovingAverageFilter mvFilter(20);
             mvFilter.filter(v); // filters v in place
             return v; });
     static Modbustatics turbSensor(
-        GlobalConfig::TURBIDITY_SLAVE_ID, "Turbidity Sensor", GlobalConfig::mbSerial, TurbidityRegister::NTU_DFROBOT, [](float v)
+        GlobalConfig::TURBIDITY_SLAVE_ID, "Turbidity Sensor",
+        GlobalConfig::mbSerial, TurbidityRegister::NTU_DFROBOT, [](float v)
         {
             static MovingAverageFilter mvFilter(20);
             mvFilter.filter(v); // filters v in place
