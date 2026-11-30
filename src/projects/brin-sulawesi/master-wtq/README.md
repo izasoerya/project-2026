@@ -93,24 +93,33 @@ Turbidity is sent unscaled, so the dashboard formula must divide it by 10.
 
 ### `/cmd` types
 
-Payload: `{"commandId":"…","payload":{"type":"…", …}}`.
+Payload: `{"commandId":"…","sensorKey":"…","payload":{"type":"…", …}}`.
+`payload` may also be a JSON string. `sensorKey` is read from the envelope,
+or from `payload` if the envelope has none.
 
-| `type`                      | Fields                                              | Effect                                           |
-| --------------------------- | --------------------------------------------------- | ------------------------------------------------ |
-| `set_interval`              | `intervalSeconds` (10..1800)                        | publish interval, applied after the next publish |
-| `reset`                     |                                                     | ack, then restart the master                     |
-| `restart_slave`             |                                                     | restart the turbidity slave (reg 8)              |
-| `set_turbidity_calibration` | `m`, `c`                                            | write slave regs 4-5, saved in its EEPROM        |
-| `sync_time`                 |                                                     | acked `success:false`, WTQ has no slave clock    |
-| `get_status`                |                                                     | firmware version, uptime, interval, reset reason |
-| `set_profile`               | `bottom`, `top` (V)                                 | battery danger / warning thresholds              |
-| `calibrate`                 | `sensorKey`: `turbidity`, `tinggi_muka_air` or null | stream to `/stream` every 3 s, up to 15 min      |
-| `done-calibrate`            |                                                     | leave calibration mode                           |
+| `type`                  | Fields                                              | Effect                                                 |
+| ----------------------- | --------------------------------------------------- | ------------------------------------------------------ |
+| `set_interval`          | `intervalSeconds` (10..1800)                        | publish interval, applied after the next publish       |
+| `reset`                 |                                                     | ack, then restart the master                           |
+| `restart_slave`         |                                                     | restart the turbidity slave (reg 8)                    |
+| `set_calibration_value` | `sensorKey`: `turbidity`; `m`, `c`                  | write turbidity slave regs 4-5, saved in its EEPROM    |
+| `sync_time`             |                                                     | acked `success:false`, WTQ has no slave clock          |
+| `get_status`            |                                                     | firmware version, uptime, interval, reset reason       |
+| `set_profile`           | `bottom`, `top` (V)                                 | battery danger / warning thresholds                    |
+| `calibrate`             | `sensorKey`: `turbidity`, `tinggi_muka_air` or null | stream to `/stream` every 3 s, up to 15 min            |
+| `done-calibrate`        |                                                     | leave calibration mode                                 |
+
+`set_calibration_value` needs a `sensorKey`; only `turbidity` is supported (m
+-32.768..32.767, c -3276.8..3276.7). Any other key is acked `success:false`.
+
+```json
+{"commandId":"…","sensorKey":"turbidity","payload":"{\"type\":\"set_calibration_value\",\"m\":2.3,\"c\":1200}"}
+```
 
 Repeated (retained) `commandId` and OTA `jobId` are not executed twice; the
 stored ack / report is resent instead.
 
-> `set_turbidity_calibration` changes the slave's calibrated value (reg 2), but
+> `set_calibration_value` changes the slave's calibrated value (reg 2), but
 > the master reads reg 1 (DFRobot formula). Change the turbidity register in
 > `main.cpp` to `TurbidityRegister::NTU_CALIB` if the slave calibration should be used.
 

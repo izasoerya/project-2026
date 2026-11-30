@@ -80,6 +80,15 @@ private:
         return buffer.c_str();
     }
 
+    // sensorKey is top level in the envelope, falls back to the command payload; nullptr = none
+    static const char *sensorKeyOf(JsonVariantConst root, JsonVariantConst command)
+    {
+        const char *sensorKey = root["sensorKey"].as<const char *>();
+        if (sensorKey == nullptr)
+            sensorKey = command["sensorKey"].as<const char *>();
+        return sensorKey;
+    }
+
     static CommandResult execute(JsonVariantConst root, JsonVariantConst command,
                                  const char *uuid, const CommandHooks &hooks)
     {
@@ -135,10 +144,23 @@ private:
             res.reply = buildAck(uuid, ok, ok ? "Turbidity slave restarting" : "Turbidity slave did not respond");
             return res;
         }
-        // {"type":"set_turbidity_calibration","m":-3.125,"c":2562.5} -> slave regs 4-5 (NTU = m*raw + c)
-        else if (strcmp(type, "set_turbidity_calibration") == 0)
+        // sensorKey "turbidity", {"type":"set_calibration_value","m":-3.125,"c":2562.5}
+        //   -> turbidity slave regs 4-5 (NTU = m*raw + c)
+        else if (strcmp(type, "set_calibration_value") == 0)
         {
-            Serial.println("[INFO] MQTT CMD SET TURBIDITY CALIBRATION");
+            const char *sensorKey = sensorKeyOf(root, command);
+            Serial.printf("[INFO] MQTT CMD SET CALIBRATION VALUE %s\n", sensorKey ? sensorKey : "(none)");
+            if (sensorKey == nullptr)
+            {
+                res.reply = buildAck(uuid, false, "set_calibration_value requires a sensorKey");
+                return res;
+            }
+            if (strcmp(sensorKey, "turbidity") != 0)
+            {
+                res.reply = buildAck(uuid, false, "Calibration value not supported for this sensorKey");
+                return res;
+            }
+
             if (!command["m"].is<float>() || !command["c"].is<float>())
             {
                 res.reply = buildAck(uuid, false, "Requires numeric 'm' and 'c'");
@@ -199,10 +221,7 @@ private:
         }
         else if (strcmp(type, "calibrate") == 0)
         {
-            // sensorKey is top level in the envelope; null = whole device
-            const char *sensorKey = root["sensorKey"].as<const char *>();
-            if (sensorKey == nullptr)
-                sensorKey = command["sensorKey"].as<const char *>();
+            const char *sensorKey = sensorKeyOf(root, command); // null = whole device
             CalibrationMode mode = CAL_UNKNOWN;
             if (sensorKey == nullptr)
                 mode = CAL_ALL;
