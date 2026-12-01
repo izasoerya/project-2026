@@ -11,7 +11,7 @@ namespace ModbusRegister
     constexpr uint16_t TIP_HOUR = 2;       // (r)  tips since top of hour (or current 1h window)
     constexpr uint16_t UNIX_TIME = 3;      // (rw) 3-4, uint32 UTC seconds, 0 = clock not set
     constexpr uint16_t RSSI = 5;           // (r)  int16 two's complement, dBm
-    constexpr uint16_t FREE_HEAP = 6;      // (r)  6-7, uint32
+    constexpr uint16_t FREE_HEAP = 6;      // (r)  6-7,  uint32
     constexpr uint16_t MIN_FREE_HEAP = 8;  // (r)  8-9, uint32
     constexpr uint16_t LARGEST_BLOCK = 10; // (r)  10-11, uint32
     constexpr uint16_t RESET_REASON = 12;  // (r)  ESP8266 rst_info.reason, see SysInfo
@@ -81,7 +81,9 @@ struct TipSnapshot
 
 struct SensorContext
 {
-    static constexpr uint8_t PIN_INT = 4; // GPIO4 (D2)
+    static constexpr uint8_t PIN_INT = 14;     // GPIO14 (D5), tipping bucket reed switch to GND
+    static constexpr uint8_t PIN_SDA = 4;      // GPIO4 (D2), ESP8266 Wire default
+    static constexpr uint8_t PIN_SCL = 5;      // GPIO5 (D1), ESP8266 Wire default
     static constexpr uint32_t DEBOUNCE_MS = 0; // reed switch bounce filter
 
     // Fallback counting windows from startupMs, used while the clock is not set
