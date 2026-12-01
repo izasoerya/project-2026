@@ -96,6 +96,7 @@ static void serviceModbus()
         handlerTipWindows(sensorCtx);
         handlerReads(holdingRegisters, sensorCtx, networkCtx, mbCtx);
         handlerPersistTips(sensorCtx, false);
+        LogSerial.printf("Tip Day: %d\n", sensorCtx.tipDay);
     }
 }
 
@@ -290,3 +291,101 @@ static void handlerWrites(uint16_t *regs, ModbusRTUSlave &mb, ModbusContext &mbC
     else if (regs[RESTART] != 0)
         regs[RESTART] = 0;
 }
+
+// ---- Modbus master raw tester (ESP8266): send FC03 by hand and hex-dump the reply ----
+// Same wiring as the slave firmware: Modbus on UART0 swapped (RX GPIO13, TX GPIO15),
+// log on UART1 TX GPIO2 (115200). Compare TX / RX with the Modbus Slave log.
+// #include <Arduino.h>
+
+// static constexpr uint8_t SLAVE_ID = 1;         // AWLR default 0x01
+// static constexpr uint16_t START_REG = 0x0100;  // first holding register
+// static constexpr uint8_t REG_COUNT = 3;        // 0x0100 processed mm, 0x0101 real-time mm, 0x0102 temp x10
+// static constexpr uint32_t BAUD = 9600;         // 8N1
+// static constexpr uint32_t PERIOD_MS = 1000;
+// static constexpr uint32_t RAW_LISTEN_MS = 500;
+
+// HardwareSerial &mbSerial = Serial;
+// HardwareSerial &LogSerial = Serial1;
+
+// static uint16_t crc16(const uint8_t *buf, size_t len)
+// {
+//     uint16_t crc = 0xFFFF;
+//     for (size_t i = 0; i < len; i++)
+//     {
+//         crc ^= buf[i];
+//         for (uint8_t b = 0; b < 8; b++)
+//             crc = (crc & 1) ? (crc >> 1) ^ 0xA001 : crc >> 1;
+//     }
+//     return crc;
+// }
+
+// void setup()
+// {
+//     LogSerial.begin(115200);
+//     mbSerial.begin(BAUD, SERIAL_8N1);
+//     mbSerial.swap(); // UART0 -> RX GPIO13, TX GPIO15 (USB pins GPIO1/3 only carry the boot ROM log)
+//     delay(500);
+//     LogSerial.printf("\n[TEST] Modbus raw master (ESP8266), slave %u, FC03 0x%04X x%u, %lu 8N1, RX 13 TX 15\n",
+//                      SLAVE_ID, START_REG, REG_COUNT, (unsigned long)BAUD);
+// }
+
+// void loop()
+// {
+//     static uint32_t n = 0;
+//     uint8_t req[8] = {SLAVE_ID, 0x03, (uint8_t)(START_REG >> 8), (uint8_t)START_REG, 0x00, REG_COUNT};
+//     const uint16_t crc = crc16(req, 6);
+//     req[6] = crc & 0xFF; // CRC low byte first
+//     req[7] = crc >> 8;
+
+//     while (mbSerial.available()) // anything left from before = garbage / echo, show it
+//         LogSerial.printf("[junk] %02X\n", mbSerial.read());
+
+//     LogSerial.printf("\n#%lu TX:", (unsigned long)++n);
+//     for (uint8_t b : req)
+//         LogSerial.printf(" %02X", b);
+//     LogSerial.println();
+//     mbSerial.write(req, sizeof(req));
+//     mbSerial.flush(); // wait until the last bit is out
+
+//     // Dump every byte with its arrival time relative to the end of the request
+//     const uint32_t t0 = millis();
+//     uint8_t rx[64];
+//     size_t len = 0;
+//     LogSerial.print("   RX:");
+//     while (millis() - t0 < RAW_LISTEN_MS)
+//     {
+//         while (mbSerial.available())
+//         {
+//             const uint8_t b = mbSerial.read();
+//             if (len == 0)
+//                 LogSerial.printf(" (+%lu ms)", (unsigned long)(millis() - t0));
+//             if (len < sizeof(rx))
+//                 rx[len] = b;
+//             len++;
+//             LogSerial.printf(" %02X", b);
+//         }
+//         yield(); // keep the ESP8266 soft WDT fed
+//     }
+//     if (len == 0)
+//     {
+//         LogSerial.println(" <nothing>");
+//         delay(PERIOD_MS);
+//         return;
+//     }
+//     LogSerial.printf("  [%u bytes]\n", (unsigned)len);
+
+//     // Quick decode: CRC check and register values
+//     if (len >= 5 && len <= sizeof(rx))
+//     {
+//         const uint16_t got = rx[len - 2] | (rx[len - 1] << 8);
+//         const bool crcOk = crc16(rx, len - 2) == got;
+//         LogSerial.printf("   CRC %s", crcOk ? "OK" : "BAD");
+//         if (crcOk && rx[1] == 0x03 && len == (size_t)rx[2] + 5)
+//             for (uint8_t i = 0; i < rx[2] / 2; i++)
+//                 LogSerial.printf(" | 0x%04X=%u", START_REG + i, (rx[3 + 2 * i] << 8) | rx[4 + 2 * i]);
+//         else if (crcOk && (rx[1] & 0x80))
+//             LogSerial.printf(" | exception %u", rx[2]);
+//         LogSerial.println();
+//     }
+//     delay(PERIOD_MS);
+// }
