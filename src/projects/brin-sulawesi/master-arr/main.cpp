@@ -11,22 +11,20 @@
 #include "services/fsm_kernel.h"
 #include "transmitter/configs/wifi_module.h"
 
-// Switch this alias to MockINA226Sensor for hardware-independent testing.
 using SelectedINA226Sensor = INA226Sensor;
+using SelectedModbusSensor = Modbustatics;
 
 void setup()
 {
-    // Restart if the main loop hangs for WDT_TIMEOUT_S (feeds are in the kernel and long waits)
     esp_task_wdt_init(GlobalConfig::WDT_TIMEOUT_S, true);
     esp_task_wdt_add(NULL);
-
-    esp_sleep_enable_timer_wakeup(GlobalConfig::DELAY_SAMPLING * 1000ULL); // used only if SLEEP_MODE
 
     Serial.begin(115200);
     Serial.printf("[INFO] Boot, reset reason %d\n", (int)esp_reset_reason());
 
-    static Modbustatics arrSensor(
-        GlobalConfig::ARR_SLAVE_ID, "arr-1", GlobalConfig::mbSerial, ARRRegister::TIP_DAY, [](float v)
+    static SelectedModbusSensor arrSensor(
+        GlobalConfig::ARR_SLAVE_ID, "arr-1",
+        GlobalConfig::mbSerial, ARRRegister::TIP_DAY, [](float v)
         { return v; }); // tip count, no filter
     static SelectedINA226Sensor inaAccuSensor(
         1, "Accu voltage & current",

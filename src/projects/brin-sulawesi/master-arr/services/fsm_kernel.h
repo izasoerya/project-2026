@@ -9,7 +9,6 @@
 class FSMKernel
 {
 private:
-    static const bool SLEEP_MODE = false;                                // Set true for sleep
     static const uint32_t DELAY_SAMPLING = GlobalConfig::DELAY_SAMPLING; // in ms
     static const uint32_t TIMEOUT_PUBLISH = 15000;                       // in ms
     static const uint32_t RETRY_BACKOFF_PUBLISH = 500;                   // in ms
@@ -215,10 +214,7 @@ public:
         if (_calState != CAL_UNKNOWN)
             return; // go stream while MQTT is still up
 
-        if (SLEEP_MODE)
-            esp_light_sleep_start();
-        else
-            delay(DELAY_SAMPLING);
+        delay(DELAY_SAMPLING);
     }
 };
 
