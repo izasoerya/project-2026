@@ -9,8 +9,8 @@
 #include "services/fsm_kernel.h"
 #include "transmitter/configs/wifi_module.h"
 
-// Switch this alias to MockINA226Sensor for hardware-independent testing.
 using SelectedINA226Sensor = INA226Sensor;
+using SelectedModbusSensor = Modbustatics;
 
 void setup()
 {
@@ -21,14 +21,14 @@ void setup()
     Serial.begin(115200);
     Serial.printf("[INFO] Boot, reset reason %d\n", (int)esp_reset_reason());
 
-    static Modbustatics awlrSensor(
+    static SelectedModbusSensor awlrSensor(
         GlobalConfig::AWLR_SLAVE_ID, "Water Level Sensor",
         GlobalConfig::mbSerial, AWLRRegister::DISTANCE_PROCESSED, [](float v)
         {
             static MovingAverageFilter mvFilter(20);
             mvFilter.filter(v); // filters v in place
             return v; });
-    static Modbustatics turbSensor(
+    static SelectedModbusSensor turbSensor(
         GlobalConfig::TURBIDITY_SLAVE_ID, "Turbidity Sensor",
         GlobalConfig::mbSerial, TurbidityRegister::NTU_DFROBOT, [](float v)
         {

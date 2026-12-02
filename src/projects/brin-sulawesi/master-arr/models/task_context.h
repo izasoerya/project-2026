@@ -15,11 +15,11 @@ struct SensorContext
     const uint8_t PIN_SDA = 8;
     const uint8_t PIN_SCL = 9;
 
-    Modbustatics &rainFall;
+    ModbustaticsInterface &rainFall;
     INA226SensorInterface &accuINA;
     INA226SensorInterface &solarINA;
 
-    SensorContext(Modbustatics &arr, INA226SensorInterface &accu, INA226SensorInterface &solar)
+    SensorContext(ModbustaticsInterface &arr, INA226SensorInterface &accu, INA226SensorInterface &solar)
         : rainFall(arr), accuINA(accu), solarINA(solar) {}
 };
 
