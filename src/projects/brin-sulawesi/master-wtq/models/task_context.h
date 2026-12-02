@@ -10,8 +10,8 @@
 
 struct SensorContext
 {
-    const uint8_t PIN_RX = 0;
-    const uint8_t PIN_TX = 1;
+    const uint8_t PIN_RX = 20; // Modbus UART1 RX (RS485 RO), same as the tester
+    const uint8_t PIN_TX = 21; // Modbus UART1 TX (RS485 DI), same as the tester
     const uint8_t PIN_SDA = 8;
     const uint8_t PIN_SCL = 9;
 
