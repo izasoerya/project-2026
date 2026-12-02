@@ -3,15 +3,14 @@
 
 #include <sensor/configs/modbus_sensor.h>
 #include "sensor/configs/ina226_sensor.h"
-#include "../services/appstate_parser.h"
 #include "../models/profile.h"
 #include "transmitter/configs/mqtt_module.h"
 #include "transmitter/configs/wifi_module.h"
 
 struct SensorContext
 {
-    const uint8_t PIN_RX = 0;
-    const uint8_t PIN_TX = 1;
+    const uint8_t PIN_RX = 20;
+    const uint8_t PIN_TX = 21;
     const uint8_t PIN_SDA = 8;
     const uint8_t PIN_SCL = 9;
 
