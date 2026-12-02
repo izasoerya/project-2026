@@ -39,7 +39,6 @@ struct WindowStat
 class FSMKernel
 {
 private:
-    static const bool SLEEP_MODE = false;                                // Set true for sleep
     static const uint32_t DELAY_SAMPLING = GlobalConfig::DELAY_SAMPLING; // in ms
     static const uint32_t TIMEOUT_PUBLISH = 15000;                       // in ms
     static const uint32_t RETRY_BACKOFF_PUBLISH = 500;                   // in ms
@@ -115,11 +114,6 @@ private:
         add(_panel, s.voltPanel, s.statusPanel);
     }
 
-    /**
-     * Bottom / average / top of one sensor into out[ROW_BOT..ROW_TOP].
-     * Status OK: the window's valid readings. Error: three latest-valid +-20% values,
-     * sorted so bottom <= average <= top still holds.
-     */
     static void windowValues(const WindowStat &stat, int16_t status, float lastValid, float out[ROW_COUNT])
     {
         if (SensorStatus::isOk(status) && stat.n)
@@ -134,7 +128,6 @@ private:
         std::sort(out, out + ROW_COUNT);
     }
 
-    // rows[ROW_BOT], rows[ROW_AVG], rows[ROW_TOP], statuses = latest sample
     void windowRows(SensorObject rows[ROW_COUNT]) const
     {
         const LastValid &last = LastValid::instance();
@@ -207,7 +200,6 @@ private:
         Application::flushOutbox(_netCtx); // handles a disconnected client, restarts if requested
     }
 
-    // Stream raw data to /stream until done-calibrate or CALIBRATION_TIMEOUT
     void runCalibration()
     {
         Serial.println("[INFO] ON Calibration State, streaming to /stream");
@@ -237,7 +229,6 @@ private:
             _netCtx->mqtt.poll();
             Application::flushOutbox(_netCtx);
 
-            // Same CSV as /data for every mode: the dashboard maps columns by position
             if (millis() - lastStream >= CAL_STREAM_PERIOD)
             {
                 lastStream = millis();
@@ -256,7 +247,6 @@ public:
     {
         _hooks.setCalibration = [this](CalibrationMode mode)
         { _calState = mode; };
-        // _hooks.syncTime left unset: no slave clock on WTQ, sync_time is acked as unsupported
         loadConfig();
     }
     ~FSMKernel() {}
@@ -293,10 +283,7 @@ public:
         if (_calState != CAL_UNKNOWN)
             return; // go stream while MQTT is still up
 
-        if (SLEEP_MODE)
-            esp_light_sleep_start();
-        else
-            delay(DELAY_SAMPLING);
+        delay(DELAY_SAMPLING);
     }
 };
 

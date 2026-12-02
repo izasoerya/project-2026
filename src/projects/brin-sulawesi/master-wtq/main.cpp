@@ -16,7 +16,6 @@ void setup()
 {
     esp_task_wdt_init(GlobalConfig::WDT_TIMEOUT_S, true);
     esp_task_wdt_add(NULL);
-    esp_sleep_enable_timer_wakeup(GlobalConfig::DELAY_SAMPLING * 1000ULL); // used only if SLEEP_MODE
 
     Serial.begin(115200);
     Serial.printf("[INFO] Boot, reset reason %d\n", (int)esp_reset_reason());
