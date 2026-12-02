@@ -1,12 +1,10 @@
 #include <Arduino.h>
-#include <Preferences.h>
 #include <esp_task_wdt.h>
 #include "consts/global_config.h"
 #include "consts/slave_registers.h"
 #include "sensor/configs/modbus_sensor.h"
 #include "sensor/configs/ina226_sensor.h"
 #include "sensor/filters/moving_average.h"
-#include "models/profile.h"
 #include "models/task_context.h"
 #include "services/fsm_kernel.h"
 #include "transmitter/configs/wifi_module.h"
@@ -59,27 +57,24 @@ void setup()
 
 void loop() {}
 
-// ---- Modbus RTU slave tester: holding registers 0..10, slave id 1, 9600 8N1 ----
-// Supports FC03 (read holding), FC06 (write single), FC16 (write multiple).
-// Register 10 is a live uptime counter (seconds) so you can see reads refresh;
-// registers 0..9 start at 0,10,20..90 and keep whatever the master writes.
+// ---- Modbus RTU master tester: FC03 read holding registers 0..2 from slaves 1 and 2, 9600 8N1 ----
+// Every PERIOD_MS polls each slave in turn, hex-dumps TX / RX with the reply delay, checks the CRC
+// and decodes the register values (or the exception code).
+// RS485 module switches direction by itself (no DE/RE pin).
 // #include <Arduino.h>
 
-// static constexpr uint8_t SLAVE_ID = 1;
-// static constexpr uint16_t REG_FIRST = 0;
-// static constexpr uint16_t REG_COUNT = 11; // addresses 0..10
-// static constexpr uint16_t REG_UPTIME = 10;
-// static constexpr uint8_t PIN_RX = 0;
-// static constexpr uint8_t PIN_TX = 1;
-// static constexpr uint8_t PIN_DERE = 7; // RS485 DE+/RE tied: HIGH = transmit, LOW = receive
+// static constexpr uint8_t SLAVE_IDS[] = {1, 2};
+// static constexpr uint32_t INTER_SLAVE_MS = 50; // bus idle between two slaves
+// static constexpr uint16_t START_REG = 0;       // registers 0, 1, 2
+// static constexpr uint8_t REG_COUNT = 3;
+// static constexpr uint8_t PIN_RX = 20;
+// static constexpr uint8_t PIN_TX = 21;
 // static constexpr uint32_t BAUD = 9600;
-// static constexpr uint32_t FRAME_GAP_US = 4000; // > 3.5 chars at 9600 (~3.6 ms): silence = new frame
+// static constexpr uint32_t PERIOD_MS = 1000;
+// static constexpr uint32_t TIMEOUT_MS = 500;    // no first byte within this = timeout
+// static constexpr uint32_t FRAME_GAP_US = 4000; // > 3.5 chars at 9600 (~3.6 ms): silence = end of reply
 
 // HardwareSerial &mbSerial = Serial1;
-// static uint16_t holdingRegs[REG_COUNT];
-
-// static void rs485Transmit() { digitalWrite(PIN_DERE, HIGH); }
-// static void rs485Receive() { digitalWrite(PIN_DERE, LOW); }
 
 // static uint16_t crc16(const uint8_t *buf, size_t len)
 // {
@@ -101,158 +96,116 @@ void loop() {}
 //     Serial.println();
 // }
 
-// static void sendFrame(uint8_t *buf, size_t len) // buf must have 2 spare bytes for the CRC
+// // Reads one reply: waits up to TIMEOUT_MS for the first byte, then until the line is silent
+// static size_t readReply(uint8_t *buf, size_t cap, uint32_t &firstByteMs)
 // {
-//     const uint16_t crc = crc16(buf, len);
-//     buf[len++] = crc & 0xFF; // CRC low byte first
-//     buf[len++] = crc >> 8;
-//     rs485Transmit();
-//     mbSerial.write(buf, len);
-//     mbSerial.flush(); // wait until the last bit is out
-//     rs485Receive();
-//     dumpHex("   TX:", buf, len);
-// }
-
-// static void sendException(uint8_t fc, uint8_t code)
-// {
-//     uint8_t resp[5] = {SLAVE_ID, (uint8_t)(fc | 0x80), code};
-//     Serial.printf("   exception %u\n", code);
-//     sendFrame(resp, 3);
-// }
-
-// static bool rangeOk(uint16_t addr, uint16_t qty)
-// {
-//     return qty > 0 && addr >= REG_FIRST && (uint32_t)addr + qty <= (uint32_t)REG_FIRST + REG_COUNT;
-// }
-
-// // Returns the expected total frame length once enough bytes are in, 0 if unknown yet.
-// static size_t expectedLen(const uint8_t *f, size_t len)
-// {
-//     if (len < 2)
-//         return 0;
-//     switch (f[1])
+//     const uint32_t t0 = millis();
+//     size_t len = 0;
+//     uint32_t lastByteUs = 0;
+//     while (true)
 //     {
-//     case 0x03:
-//     case 0x06:
-//         return 8;
-//     case 0x10:
-//         return len >= 7 ? 9 + f[6] : 0;
-//     default:
-//         return 8; // unknown function: assume 8 so we can answer "illegal function"
-//     }
-// }
-
-// static void handleFrame(const uint8_t *f, size_t len)
-// {
-//     dumpHex("\nRX:", f, len);
-//     if (crc16(f, len - 2) != (uint16_t)(f[len - 2] | (f[len - 1] << 8)))
-//     {
-//         Serial.println("   bad CRC, ignored");
-//         return;
-//     }
-//     const uint8_t id = f[0];
-//     if (id != SLAVE_ID && id != 0)
-//     {
-//         Serial.printf("   for slave %u, ignored\n", id);
-//         return;
-//     }
-//     const bool broadcast = id == 0; // writes are applied, no reply
-//     const uint8_t fc = f[1];
-//     const uint16_t addr = (f[2] << 8) | f[3];
-//     const uint16_t val = (f[4] << 8) | f[5]; // qty for 03/16, value for 06
-//     uint8_t resp[5 + 2 * REG_COUNT + 2];
-
-//     switch (fc)
-//     {
-//     case 0x03:
-//         if (broadcast)
-//             return;
-//         if (val > 125 || !rangeOk(addr, val))
-//             return sendException(fc, 0x02);
-//         resp[0] = SLAVE_ID;
-//         resp[1] = fc;
-//         resp[2] = val * 2;
-//         for (uint16_t i = 0; i < val; i++)
+//         if (mbSerial.available())
 //         {
-//             const uint16_t r = holdingRegs[addr - REG_FIRST + i];
-//             resp[3 + 2 * i] = r >> 8;
-//             resp[4 + 2 * i] = r & 0xFF;
+//             const uint8_t b = mbSerial.read();
+//             if (len == 0)
+//                 firstByteMs = millis() - t0;
+//             if (len < cap)
+//                 buf[len] = b;
+//             len++;
+//             lastByteUs = micros();
 //         }
-//         Serial.printf("   read %u reg(s) from %u\n", val, addr);
-//         return sendFrame(resp, 3 + 2 * val);
-
-//     case 0x06:
-//         if (!rangeOk(addr, 1))
-//             return broadcast ? void() : sendException(fc, 0x02);
-//         holdingRegs[addr - REG_FIRST] = val;
-//         Serial.printf("   write reg %u = %u\n", addr, val);
-//         if (broadcast)
-//             return;
-//         memcpy(resp, f, 6); // echo request
-//         return sendFrame(resp, 6);
-
-//     case 0x10:
-//         if (val == 0 || val > 123 || f[6] != val * 2)
-//             return broadcast ? void() : sendException(fc, 0x03);
-//         if (!rangeOk(addr, val))
-//             return broadcast ? void() : sendException(fc, 0x02);
-//         for (uint16_t i = 0; i < val; i++)
-//             holdingRegs[addr - REG_FIRST + i] = (f[7 + 2 * i] << 8) | f[8 + 2 * i];
-//         Serial.printf("   write %u reg(s) from %u\n", val, addr);
-//         if (broadcast)
-//             return;
-//         memcpy(resp, f, 6); // id, fc, addr, qty
-//         return sendFrame(resp, 6);
-
-//     default:
-//         if (!broadcast)
-//             sendException(fc, 0x01);
+//         else if (len == 0 && millis() - t0 >= TIMEOUT_MS)
+//             return 0;
+//         else if (len > 0 && micros() - lastByteUs > FRAME_GAP_US)
+//             return len;
+//         else
+//             delay(0);
 //     }
 // }
 
 // void setup()
 // {
 //     Serial.begin(115200);
-//     pinMode(PIN_DERE, OUTPUT);
-//     rs485Receive(); // listen by default
+//     pinMode(3, OUTPUT);
+//     digitalWrite(3, HIGH);
 //     mbSerial.begin(BAUD, SERIAL_8N1, PIN_RX, PIN_TX);
-//     for (uint16_t i = 0; i < REG_COUNT; i++)
-//         holdingRegs[i] = i * 10;
 //     delay(500);
-//     Serial.printf("\n[TEST] Modbus slave id %u, holding regs %u..%u, %lu 8N1, RX %u TX %u DE/RE %u\n",
-//                   SLAVE_ID, REG_FIRST, REG_FIRST + REG_COUNT - 1, (unsigned long)BAUD, PIN_RX, PIN_TX, PIN_DERE);
+//     Serial.printf("\n[TEST] Modbus master, slaves");
+//     for (uint8_t id : SLAVE_IDS)
+//         Serial.printf(" %u", id);
+//     Serial.printf(", FC03 regs %u..%u, %lu 8N1, RX %u TX %u\n",
+//                   START_REG, START_REG + REG_COUNT - 1, (unsigned long)BAUD, PIN_RX, PIN_TX);
+// }
+
+// // One FC03 request / reply with the given slave, logged and decoded
+// static void pollSlave(uint8_t slaveId, uint32_t n)
+// {
+//     uint8_t req[8] = {slaveId, 0x03, (uint8_t)(START_REG >> 8), (uint8_t)START_REG, 0x00, REG_COUNT};
+//     const uint16_t crc = crc16(req, 6);
+//     req[6] = crc & 0xFF; // CRC low byte first
+//     req[7] = crc >> 8;
+
+//     while (mbSerial.available()) // anything left from before = garbage / late reply, show it
+//         Serial.printf("[junk] %02X\n", mbSerial.read());
+
+//     Serial.printf("\n#%lu slave %u", (unsigned long)n, slaveId);
+//     dumpHex(" TX:", req, sizeof(req));
+//     mbSerial.write(req, sizeof(req));
+//     mbSerial.flush(); // wait until the last bit is out
+
+//     uint8_t rx[64];
+//     uint32_t firstByteMs = 0;
+//     const size_t len = readReply(rx, sizeof(rx), firstByteMs);
+//     if (len == 0)
+//     {
+//         Serial.println("   RX: <timeout>");
+//         return;
+//     }
+//     if (len > sizeof(rx))
+//     {
+//         Serial.printf("   RX: %u bytes, too long (garbage)\n", (unsigned)len);
+//         return;
+//     }
+//     Serial.printf("   (+%lu ms)", (unsigned long)firstByteMs);
+//     dumpHex(" RX:", rx, len);
+
+//     // Decode
+//     if (len < 5)
+//         Serial.println("   too short");
+//     else if (crc16(rx, len - 2) != (uint16_t)(rx[len - 2] | (rx[len - 1] << 8)))
+//         Serial.println("   CRC BAD");
+//     else if (rx[0] != slaveId)
+//         Serial.printf("   from slave %u, expected %u\n", rx[0], slaveId);
+//     else if (rx[1] == (0x03 | 0x80))
+//         Serial.printf("   exception %u (1 illegal function, 2 illegal address, 3 illegal value)\n", rx[2]);
+//     else if (rx[1] != 0x03 || rx[2] != REG_COUNT * 2 || len != (size_t)rx[2] + 5)
+//         Serial.println("   unexpected reply format");
+//     else
+//     {
+//         Serial.print("   CRC OK");
+//         for (uint8_t i = 0; i < REG_COUNT; i++)
+//             Serial.printf(" | reg %u = %u", START_REG + i, (rx[3 + 2 * i] << 8) | rx[4 + 2 * i]);
+//         Serial.println();
+//     }
 // }
 
 // void loop()
 // {
-//     static uint8_t frame[64];
-//     static size_t len = 0;
-//     static uint32_t lastByteUs = 0;
-
-//     holdingRegs[REG_UPTIME - REG_FIRST] = (uint16_t)(millis() / 1000);
-
-//     while (mbSerial.available())
+//     static uint32_t n = 0;
+//     n++;
+//     for (uint8_t id : SLAVE_IDS)
 //     {
-//         const uint8_t b = mbSerial.read();
-//         const uint32_t now = micros();
-//         if (len > 0 && now - lastByteUs > FRAME_GAP_US)
-//         {
-//             dumpHex("\n[drop partial]", frame, len);
-//             len = 0;
-//         }
-//         lastByteUs = now;
-//         if (len < sizeof(frame))
-//             frame[len++] = b;
-//         else
-//             len = 0; // overflow: garbage, resync
+//         pollSlave(id, n);
+//         delay(INTER_SLAVE_MS);
+//     }
+//     delay(PERIOD_MS);
 
-//         const size_t need = expectedLen(frame, len);
-//         if (need > sizeof(frame))
-//             len = 0;
-//         else if (need && len >= need)
-//         {
-//             handleFrame(frame, need);
-//             len = 0;
-//         }
+//     static uint32_t prev = millis();
+//     if (millis() - prev > 60000)
+//     {
+//         prev = millis();
+//         static bool state = true;
+//         digitalWrite(3, state);
+//         state = !state;
 //     }
 // }
