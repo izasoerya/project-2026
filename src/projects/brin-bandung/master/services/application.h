@@ -351,10 +351,10 @@ public:
                 sensor.windSpeed = avgWindSpeed;
                 sensor.rainfall = sumRainfall;
 
-                ctx->wifi.setTransport(&ctx->transport);
                 char jsonBuffer[256];
                 sensor.toJson(jsonBuffer, sizeof(jsonBuffer));
-                int16_t response = ctx->wifi.send(ctx->tableSensor, jsonBuffer);
+                int16_t response = ctx->wifi.sendSupabase(ctx->supabaseUrl, ctx->supabasePublicKey,
+                                                          ctx->tableSensor, jsonBuffer);
 
                 if (response >= 200 && response < 300 && singletonSensorFull.update(sensor))
                     xQueueSend(queueSensorDashboard, &sensor, pdMS_TO_TICKS(10));

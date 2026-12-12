@@ -61,7 +61,6 @@ const char *hostname = "sibob-2";
 
 const char *supabaseUrl = "https://gothabjdasaphwzrjnto.supabase.co";
 const char *supabasePublicKey = "sb_publishable_Dx3vXSh8qdQhM1Zi_V1MTQ_ifqdbX1o";
-SupabaseTransport transport = SupabaseTransport(supabaseUrl, supabasePublicKey);
 
 AsyncWebServer server(80);
 WiFiModule inet(ssid, password, hostname, WIFI_POWER_8_5dBm);
@@ -164,7 +163,6 @@ void setup()
         { Serial.print("."); },
         []() -> void
         { esp_restart(); });
-    inet.setTransport(&transport);
 
     ElegantOTA.begin(&server);
     ElegantOTA.setAutoReboot(true);
@@ -429,7 +427,7 @@ void taskSupa(void *pv)
         vTaskSuspend(hx711Handler);
 
         const char *jsonString = sensors.toJson();
-        int response = inet.send("%5BSIBOB%5D%20sensor", jsonString);
+        int response = inet.sendSupabase(supabaseUrl, supabasePublicKey, "%5BSIBOB%5D%20sensor", jsonString);
         Serial.printf("Supabase Res Code: %d\n", response);
         WebSerial.printf("Supabase Res Code: %d\n", response);
 
