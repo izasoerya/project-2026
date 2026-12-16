@@ -5,12 +5,10 @@
 #include <ElegantOTA.h>
 #include <WebSerial.h>
 
-#include "transmitter/configs/mqtt_module.h"
+#include "services/mqtt_module.h"
 
 #include "services/application.h"
 #include "services/request_job.h"
-#include "models/sensor.h"
-#include "models/actuator_mode.h"
 
 RequestJob *req = nullptr;
 MQTTModule mqttClient(GlobalConfig::usernameMQTT, GlobalConfig::passwordMQTT, GlobalConfig::brokerMQTT, 8883);

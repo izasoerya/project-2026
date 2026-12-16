@@ -25,6 +25,9 @@ enum RequestState
 class RequestJob
 {
 private:
+    static constexpr uint8_t MAX_ACTUATOR_RETRIES = 5;
+    static constexpr int REQUEST_TIMEOUT_S = 5;
+
     const char *_floorIds[3] = {
         "433b141d-b7db-415f-86e0-c42f322dbeff",
         "433b141d-b7db-415f-86e0-c42f322dbefg",
@@ -84,16 +87,13 @@ public:
 
     void requestActuatorData()
     {
-        if (_request.readyState() == 0 || _request.readyState() == 4)
+        // Previous request never finished (e.g. master lost power), so no callback counted it
+        if (_reqType == RequestType::ACTUATOR && _reqState == RequestState::WAITING)
         {
-            if (_request.open("GET", _urlActuatorReq))
-            {
-                _request.send();
-                _latestUrl = _urlActuatorReq;
-                _reqState = RequestState::WAITING;
-                _reqType = RequestType::ACTUATOR;
-            }
+            Serial.println("Request Actuator Error: no response");
+            _registerActuatorFailure();
         }
+        _sendActuatorRequest();
     }
 
     void requestActuatorModeData()
@@ -117,6 +117,48 @@ public:
         _reqType = RequestType::TELEGRAM;
     }
 
+    void _sendActuatorRequest()
+    {
+        if (_request.readyState() == 0 || _request.readyState() == 4)
+        {
+            // Set before open(), it runs the callback immediately when the connection fails
+            _latestUrl = _urlActuatorReq;
+            _reqState = RequestState::WAITING;
+            _reqType = RequestType::ACTUATOR;
+
+            // The library clears its timeout after every completed response
+            _request.setTimeout(REQUEST_TIMEOUT_S);
+            if (_request.open("GET", _urlActuatorReq))
+                _request.send();
+        }
+    }
+
+    // Returns true while retries are left, otherwise assumes master is broken and turns the relay off
+    bool _registerActuatorFailure()
+    {
+        if (retriesActuator < MAX_ACTUATOR_RETRIES)
+        {
+            retriesActuator++;
+            return true;
+        }
+
+        Serial.println("Retries Actuator Timeout, turning relay off");
+        _latestActuator.state = false;
+        _cb(_latestActuator); // Relay off first, the notification below may block
+        if (_cbTimeout != nullptr)
+            _cbTimeout();
+        return false;
+    }
+
+    void _retryActuatorRequest()
+    {
+        if (_registerActuatorFailure())
+        {
+            delay(250);
+            _sendActuatorRequest();
+        }
+    }
+
     void _handleResponse(asyncHTTPrequest *request)
     {
         _reqState = RequestState::DONE;
@@ -130,6 +172,8 @@ public:
             if (error)
             {
                 Serial.printf("JSON parse error: %s\n", error.c_str());
+                if (_reqType == RequestType::ACTUATOR)
+                    _retryActuatorRequest();
                 return;
             }
 
@@ -170,24 +214,10 @@ public:
         {
             if (_reqType == RequestType::ACTUATOR)
             {
-                if (retriesActuator < 5)
-                {
-                    delay(250);
-                    requestActuatorData();
-                }
-                else
-                {
-                    if (_cbTimeout != nullptr)
-                        (_cbTimeout)();
-                    Serial.printf("Retries Actuator Timeout");
-
-                    _latestActuator.state = false;
-                    _cb(_latestActuator); // Safety mechanism, turn off relay when on timeout
-                }
-                retriesActuator++;
-                Serial.printf("Request Actuator Error: %d| Retrying...\n", request->responseHTTPcode());
+                Serial.printf("Request Actuator Error: %d\n", request->responseHTTPcode());
+                _retryActuatorRequest();
             }
-            if (_reqType == RequestType::ACTUATOR_MODE)
+            else if (_reqType == RequestType::ACTUATOR_MODE)
             {
                 if (retriesActuatorMode < 5)
                 {
@@ -197,7 +227,7 @@ public:
                 retriesActuatorMode++;
                 Serial.printf("Request Actuator Mode Error: %d| Retrying...\n", request->responseHTTPcode());
             }
-            if (_reqType == RequestType::SENSOR)
+            else if (_reqType == RequestType::SENSOR)
             {
                 if (retriesSensor < 5)
                 {
