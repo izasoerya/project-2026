@@ -2,7 +2,7 @@
 #define WIFI_BLYNK
 
 #include <BlynkSimpleEsp32.h>
-#include "../lib/wifi_bundle/wifi_bundle.h"
+#include "wifi_module.h"
 
 class WiFiBlynk;
 
@@ -19,7 +19,7 @@ private:
     const char *_hostname;
 
     std::function<void(int, bool)> _callback;
-    WiFiBundle _wifi;
+    WiFiModule32 _wifi;
 
     bool _setupMDNS()
     {
@@ -36,7 +36,7 @@ public:
         wifi_power_t txPower = wifi_power_t::WIFI_POWER_19_5dBm,
         std::function<void(int, bool)> callback = nullptr)
         : _authToken(authToken),
-          _hostname(hostname), _wifi(WiFiBundle(ssid, password, hostname, &txPower)),
+          _hostname(hostname), _wifi(ssid, password, hostname, txPower),
           _callback(callback)
     {
         wifiBlynkInstance() = this;
@@ -57,7 +57,7 @@ public:
 
     int8_t getSignalStrength()
     {
-        return _wifi.getdBm();
+        return _wifi.getRssi();
     }
 
     void send(uint8_t virtualPin, float value)
